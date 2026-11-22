@@ -16,13 +16,14 @@
 <body class="kitchen">
   <header class="topbar photo">
     <div class="brand">
-      <span class="logo mark" role="img" aria-label="Café Ambiente logo"></span>
+      <a href="/" class="logo mark" aria-label="Café Ambiente – back to all screens" title="All screens"></a>
       <div>
         <div class="brand-name">Café Ambiente</div>
         <div class="brand-sub">Kitchen <span id="count" class="badge"></span></div>
       </div>
     </div>
     <div class="topbar-right">
+      <button id="undo-btn" class="btn ghost small">Undo</button>
       <span id="conn" class="badge">Connecting…</span>
       <button class="btn ghost small" onclick="logout()">Log out</button>
     </div>
@@ -30,7 +31,10 @@
 
   <div id="offline" class="offline-banner" hidden>Connection lost – new orders will not appear until it's back</div>
 
+  <p class="kitchen-hint">Oldest order first. Tap an item when it's ready; the ticket closes when every item is done.</p>
   <main id="tickets" class="tickets"></main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
 
   <!-- Browsers only allow sound after a tap, so the screen starts with one. -->
   <button id="start" class="start-overlay">
@@ -48,6 +52,7 @@
     showConnection(socket, document.getElementById('conn'), (live) => {
       document.getElementById('offline').hidden = live;
     });
+    setupUndo(document.getElementById('undo-btn'));
 
     // ----- Chime, full screen and screen-awake -----
     let audio = null;
@@ -95,29 +100,47 @@
       return order.kitchen_status === 'new' || order.kitchen_status === 'preparing';
     }
 
+    const ordinal = (n) => `${n}${[, 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th'}`;
+    // First come, first served: by the time the order was rung up (sales saved offline keep theirs).
+    const byArrival = (a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id;
+
     function render() {
-      const open = [...tickets.values()].sort((a, b) => a.id - b.id); // oldest first
+      const open = [...tickets.values()].sort(byArrival);
       els.count.textContent = `${open.length} open`;
       if (open.length === 0) {
         els.tickets.innerHTML = '<div class="kitchen-empty"><span class="logo large" aria-hidden="true"></span><p>No open tickets</p></div>';
         return;
       }
-      els.tickets.innerHTML = open.map((order) => {
+      els.tickets.innerHTML = open.map((order, index) => {
         const minutes = Math.floor((Date.now() - new Date(order.created_at)) / 60000);
         const late = minutes >= LATE_AFTER_MINUTES;
         const items = order.items.filter((i) => i.sends_to_kitchen);
+        const done = items.filter((i) => i.ready_at).length;
         const next = order.kitchen_status === 'new'
           ? { status: 'preparing', label: 'Start' }
-          : { status: 'ready', label: 'Done' };
+          : { status: 'ready', label: 'All done' };
+        const t = order.table;
         return `
           <article class="ticket ${order.kitchen_status} ${late ? 'late' : ''}">
             <div class="ticket-head">
               <h2>#${order.receipt_label ?? order.receipt_no}</h2>
               <span class="ticket-age">${minutes} min · ${timeOf(order.created_at)}</span>
             </div>
-            <div class="ticket-state">${order.kitchen_status === 'new' ? 'New' : 'Preparing'}${order.edit_count ? ' <span class="edited-tag">Edited</span>' : ''}</div>
+            <div class="ticket-where">
+              <span class="queue">${ordinal(index + 1)}</span>
+              ${t ? `<strong class="ticket-table">${esc(t.name)}</strong><span>${t.guests} guest${t.guests === 1 ? '' : 's'}</span>${t.vip ? '<span class="vip-tag">VIP</span>' : ''}`
+                : '<strong class="ticket-table takeout">Take-out</strong>'}
+            </div>
+            <div class="ticket-state">${order.kitchen_status === 'new' ? 'New' : 'Preparing'}${items.length > 1 ? ` · ${done} of ${items.length} ready` : ''}${order.edit_count ? ' <span class="edited-tag">Edited</span>' : ''}</div>
             <ul>
-              ${items.map((i) => `<li><span class="q">${i.qty}×</span>${esc(i.name)}</li>`).join('')}
+              ${items.map((i) => `
+                <li><button class="ticket-item${i.ready_at ? ' done' : ''}" data-order="${order.id}" data-item="${i.id}" data-ready="${i.ready_at ? 'false' : 'true'}"
+                      aria-pressed="${!!i.ready_at}" aria-label="${i.qty} ${esc(i.name)}${i.ready_at ? ', ready – tap to undo' : ', tap when ready'}">
+                  <span class="q">${i.qty}×</span><span class="ti-name">${esc(i.name)}
+                    ${i.addons.length ? `<small class="ti-addons">+ ${esc(addonText(i.addons))}</small>` : ''}
+                    ${i.note ? `<small class="ti-note">“${esc(i.note)}”</small>` : ''}</span>
+                  <span class="ti-check" aria-hidden="true">${i.ready_at ? '✓' : ''}</span>
+                </button></li>`).join('')}
             </ul>
             <button class="btn ${next.status === 'ready' ? 'primary' : ''}"
                     data-id="${order.id}" data-status="${next.status}">${next.label}</button>
@@ -146,14 +169,22 @@
       chime();
     });
 
-    // A receipt was edited or voided at the POS.
+    // A receipt was edited, voided or seated at a table at the POS. Chime only when what to cook changed.
     socket.on('order.updated', (order) => {
-      const wasOpen = tickets.has(order.id);
-      if (isOpen(order) && order.status !== 'voided') tickets.set(order.id, order);
+      const before = tickets.get(order.id);
+      const open = isOpen(order) && order.status !== 'voided';
+      if (open) tickets.set(order.id, order);
       else tickets.delete(order.id);
       render();
-      if (isOpen(order) || wasOpen) chime();
+      if (open !== !!before || (open && before.edit_count !== order.edit_count)) chime();
     });
+
+    // Tables renamed or guests moved: refresh the table names on the tickets.
+    socket.on('floor.updated', () => {
+      clearTimeout(loadTickets.timer);
+      loadTickets.timer = setTimeout(loadTickets, 400);
+    });
+    window.addEventListener('undone', loadTickets);
 
     socket.on('ticket.updated', (order) => {
       if (isOpen(order)) tickets.set(order.id, order);
@@ -162,18 +193,20 @@
     });
 
     els.tickets.addEventListener('click', async (e) => {
-      const button = e.target.closest('[data-status]');
+      const item = e.target.closest('[data-item]');
+      const button = item ?? e.target.closest('[data-status]');
       if (!button) return;
       button.disabled = true;
       try {
         // The server broadcasts ticket.updated, which re-renders every kitchen screen.
-        await api(`/api/orders/${button.dataset.id}/kitchen`, {
-          method: 'PATCH',
-          body: { status: button.dataset.status },
-        });
+        const order = item
+          ? await api(`/api/orders/${item.dataset.order}/items/${item.dataset.item}/ready`, { method: 'PATCH', body: { ready: item.dataset.ready === 'true' } })
+          : await api(`/api/orders/${button.dataset.id}/kitchen`, { method: 'PATCH', body: { status: button.dataset.status } });
+        if (order.kitchen_status === 'ready') showToast(`#${order.receipt_label} is ready${order.table ? ` for ${order.table.name}` : ''}`, order.undo);
+        else if (order.undo) showToast(order.undo.label, order.undo);
       } catch (err) {
         button.disabled = false;
-        alert(`Could not update ticket: ${err.message}`);
+        showToast(`Could not update ticket: ${err.message}`);
       }
     });
 

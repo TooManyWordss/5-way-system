@@ -18,6 +18,17 @@ POS (iPad) ──POST /api/orders──▶ server ──saves to SQLite──▶
 
 Cashiers only see and change today. Every void, edit and menu decision is written to the activity log.
 
+## Tables, add-ons, discounts and undo
+
+- **Floor plan (POS → Tables):** a top-down map of the café with 2-seat and 4-seat tables. After each sale the till asks where the guests are sitting (or Take-out); the table can also be chosen in the order panel before paying, which works offline too. Choosing a table records the number of guests, VIP and Repeat customer tags, an optional party name, and the arrival time. Tapping a table shows its guests, arrival and first order times, every order with its kitchen status, and what they've spent, with buttons to add an order, edit the party, move tables, or mark **Guests left**, which records the exit time and the customer's rating and comment. Tables with food in the kitchen show an orange dot, and a green dot for 15 minutes once it's ready. The till also gets a message when an order is ready. Turn off the after-sale question in **Settings**.
+- **Arranging the floor (Admin → Floor plan):** drag tables to move them (arrow keys work too), add 2- or 4-seat tables and landmarks (counter, door, wall…), and tap one to rename it, change its seats, turn it or remove it.
+- **Add-ons and notes:** tap an item in the order to choose add-ons (Extra shot +₱30, Less ice, No onions…) and type a note for the kitchen. The owner sets add-ons, their prices and the menu categories they're offered for in **Admin → Add-ons & discounts**.
+- **Discounts:** the owner sets them up (Senior Citizen 20% and PWD 20% to start). Discounts marked *Needs ID* ask for the ID number and the name on it, which print on the receipt. A discount comes off before tax.
+- **Kitchen:** tickets run first come, first served (numbered 1st, 2nd…) and show the table, number of guests, VIP, add-ons and notes. Tap an item when it's ready; the ticket closes when the last item is done.
+- **Customer comments:** given when guests leave, or from **Receipts → Comment** for take-out.
+- **Undo:** each change shows an Undo button, and the **Undo** button at the top of every screen lists today's changes made there (Ctrl/⌘+Z undoes the latest). Undoing a sale voids it, so the receipt stays on record. An undo is refused if someone has changed the same thing since. Staff and sign-in changes can't be undone.
+- **KPIs (Admin):** for the day and for each week, month or year: guests seated, VIP and repeat parties, average stay, kitchen time from order to ready, spend per guest, dine-in vs take-out, average rating and discounts given. The day also lists every table's guests with arrival, order and exit times, staff performance, and customer comments.
+
 ## Run it
 
 ```bash

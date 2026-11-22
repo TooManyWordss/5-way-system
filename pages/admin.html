@@ -16,7 +16,7 @@
 <body class="admin-page">
   <header class="topbar photo">
     <div class="brand">
-      <span class="logo mark" role="img" aria-label="Café Ambiente logo"></span>
+      <a href="/" class="logo mark" aria-label="Café Ambiente – back to all screens" title="All screens"></a>
       <div>
         <div class="brand-name">Café Ambiente</div>
         <div class="brand-sub">Owner's dashboard</div>
@@ -24,21 +24,37 @@
     </div>
     <div class="topbar-right">
       <button id="alerts" class="btn ghost small" hidden>Turn on alerts</button>
+      <button id="undo-btn" class="btn ghost small">Undo</button>
       <span id="conn" class="badge">Connecting…</span>
+      <button id="print-open" class="btn ghost small">Print / PDF</button>
       <button class="btn ghost small" onclick="logout()">Log out</button>
     </div>
   </header>
 
   <div id="toast" class="toast" role="status" hidden></div>
 
+  <nav id="admin-tabs" class="admin-tabs" aria-label="Sections">
+    <button data-tab="day" class="active">Day</button>
+    <button data-tab="perf">Performance</button>
+    <button data-tab="setup">Floor &amp; menu</button>
+    <button data-tab="inventory">Inventory <span id="tab-inv" class="tab-count" hidden></span></button>
+    <button data-tab="staff">Staff</button>
+  </nav>
+
   <main class="admin">
+    <!-- Only shown on paper / in the PDF -->
+    <div class="print-head">
+      <strong>Café Ambiente · Owner's report</strong>
+      <span id="print-meta"></span>
+    </div>
+
     <section id="requests" class="panel requests" hidden>
       <h2>Menu approvals <span id="requests-count" class="pill new"></span></h2>
       <p class="hint">Added from the POS. They can't be sold until you approve them. Check the name, category and price first.</p>
       <div id="requests-list" class="request-list"></div>
     </section>
 
-    <nav class="day-nav" aria-label="Choose a day">
+    <nav class="day-nav" aria-label="Choose a day" data-print="day" data-tab="day">
       <button id="prev-day" class="btn small" aria-label="Previous day">‹</button>
       <h1 id="day-title">Today</h1>
       <button id="next-day" class="btn small" aria-label="Next day">›</button>
@@ -46,10 +62,14 @@
       <button id="go-today" class="btn small" hidden>Back to today</button>
     </nav>
 
-    <section id="tiles" class="tiles"></section>
+    <section id="tiles" class="tiles" data-print="day" data-tab="day"></section>
 
-    <div class="admin-columns">
-      <section class="panel">
+    <section class="kpi-strip" data-print="day" data-tab="day" aria-label="Service">
+      <div id="service-tiles" class="kpis"></div>
+    </section>
+
+    <div class="admin-columns" data-tab="day">
+      <section class="panel" data-print="day">
         <h2>Items sold</h2>
         <table>
           <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Sales</th></tr></thead>
@@ -57,8 +77,8 @@
         </table>
       </section>
 
-      <section class="panel">
-        <h2>Receipts <span class="pill">tap a row for details</span></h2>
+      <section class="panel" data-print="day">
+        <h2>Receipts</h2>
         <table>
           <thead>
             <tr><th>Receipt</th><th>Time</th><th class="num">Items</th><th>Status</th><th>Kitchen</th><th class="num">Total</th></tr>
@@ -68,24 +88,34 @@
       </section>
     </div>
 
-    <div class="admin-columns">
-      <section class="panel">
-        <h2>Activity log</h2>
-        <ul id="logs" class="log-list"></ul>
-      </section>
+    <section class="panel" data-print="day" data-tab="day" aria-labelledby="parties-heading">
+      <h2 id="parties-heading">Tables &amp; guests <span id="parties-count" class="pill"></span></h2>
+      <table>
+        <thead><tr><th>Table</th><th class="num">Guests</th><th>Party</th><th>Arrived</th><th>Ordered</th><th>Left</th><th class="num">Stayed</th><th class="num">Spent</th><th>Their visit</th></tr></thead>
+        <tbody id="parties"></tbody>
+      </table>
+    </section>
 
-      <section class="panel">
-        <h2>Daily performance <span class="pill">last 30 days · tap a day</span></h2>
+    <div class="admin-columns even" data-tab="day">
+      <section class="panel staff-perf" data-print="day" aria-labelledby="staff-perf-heading">
+        <h2 id="staff-perf-heading">Staff performance</h2>
         <table>
-          <thead>
-            <tr><th>Date</th><th class="num">Receipts</th><th class="num">Gross sales</th><th class="num">Voids</th></tr>
-          </thead>
-          <tbody id="history"></tbody>
+          <thead><tr><th>Who</th><th class="num">Receipts</th><th class="num">Sales</th><th class="num">Average</th><th class="num">Voids</th><th class="num">Edited</th><th class="num">Discounts</th></tr></thead>
+          <tbody id="staff-stats"></tbody>
         </table>
+      </section>
+      <section class="panel" data-print="day" aria-labelledby="feedback-heading">
+        <h2 id="feedback-heading">Customer comments <span id="feedback-avg" class="pill"></span></h2>
+        <ul id="feedback-list" class="feedback-list"></ul>
       </section>
     </div>
 
-    <section class="panel perf" aria-labelledby="perf-heading">
+    <details class="panel log-panel" data-print="day" data-tab="day">
+      <summary><h2>Activity log <span id="logs-count" class="pill"></span></h2></summary>
+      <ul id="logs" class="log-list"></ul>
+    </details>
+
+    <section class="panel perf" aria-labelledby="perf-heading" data-print="perf" data-tab="perf">
       <div class="perf-head">
         <h2 id="perf-heading">Performance</h2>
         <div class="perf-units" role="group" aria-label="Show by">
@@ -103,6 +133,7 @@
       </div>
 
       <div id="perf-tiles" class="tiles perf-tiles"></div>
+      <div class="kpi-strip"><div id="perf-service" class="kpis"></div></div>
 
       <div class="perf-visuals">
         <figure class="perf-chart">
@@ -118,7 +149,7 @@
       </div>
 
       <div id="full-calendar" class="full-calendar" hidden>
-        <p id="fc-info" class="fc-info" aria-live="polite">Point at or tap a day to see its sales. Tap again (or click) to open it.</p>
+        <p id="fc-info" class="fc-info screen-only" aria-live="polite">Point at or tap a day to see its sales. Tap again (or click) to open it.</p>
         <div id="fc-months" class="fc-months"></div>
         <div class="fc-keys">
           <div class="heat-key" aria-hidden="true">Less <i></i><i></i><i></i><i></i><i></i> More</div>
@@ -167,13 +198,77 @@
 
       <details class="perf-table">
         <summary>Show the numbers as a table</summary>
+        <h3 class="perf-sub print-only">The numbers</h3>
         <table>
           <thead><tr><th id="perf-table-label">Day</th><th class="num">Receipts</th><th class="num">Gross sales</th><th class="num">Average sale</th><th class="num">Voids</th></tr></thead>
           <tbody id="perf-rows"></tbody>
         </table>
       </details>
     </section>
-    <section class="panel security" aria-labelledby="security-heading">
+
+    <section class="panel" data-print="history" data-tab="perf">
+      <h2>Last 30 days <span class="pill screen-only">tap a day to open it</span></h2>
+      <table>
+        <thead>
+          <tr><th>Date</th><th class="num">Receipts</th><th class="num">Gross sales</th><th class="num">Voids</th></tr>
+        </thead>
+        <tbody id="history"></tbody>
+      </table>
+    </section>
+
+    <section id="floor" class="panel" aria-labelledby="floor-heading" data-print="setup" data-tab="setup">
+      <h2 id="floor-heading">Floor plan</h2>
+      <p class="hint">This is the map the cashier sees on the Tables screen. Drag a table to move it; tap it to rename it, change its seats or turn it.</p>
+      <div class="floor-editor">
+        <div>
+          <div class="floor-tools screen-only">
+            <button class="btn small" data-add-table="2">+ 2-seat table</button>
+            <button class="btn small" data-add-table="4">+ 4-seat table</button>
+            <button class="btn small" data-add-landmark>+ Counter, door, wall…</button>
+          </div>
+          <svg id="floor-edit" class="floor-map editing" viewBox="0 0 1000 640" role="group" aria-label="Floor plan editor" tabindex="0"></svg>
+        </div>
+        <aside id="floor-side" class="floor-side"></aside>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="extras-heading" data-print="setup" data-tab="setup">
+      <h2 id="extras-heading">Add-ons &amp; discounts</h2>
+      <div class="admin-columns even">
+        <div>
+          <h3 class="perf-sub">Add-ons &amp; requests</h3>
+          <p class="hint">Offered on the till for items in the chosen categories (none chosen = every item). Use ₱0 for requests such as "No onions".</p>
+          <table>
+            <thead><tr><th>Add-on</th><th class="num">Price</th><th>Offered for</th><th></th></tr></thead>
+            <tbody id="addon-rows"></tbody>
+          </table>
+          <form id="addon-form" class="inline-form screen-only" novalidate>
+            <input name="name" maxlength="40" placeholder="New add-on, e.g. Extra shot" aria-label="Add-on name" required autocomplete="off">
+            <input name="price" inputmode="decimal" placeholder="Price (0 = free)" aria-label="Price" autocomplete="off">
+            <div id="addon-cats" class="cat-picks" role="group" aria-label="Offered for"></div>
+            <button class="btn primary" type="submit">Add</button>
+          </form>
+          <p id="addon-error" class="status error" role="alert"></p>
+        </div>
+        <div>
+          <h3 class="perf-sub">Discounts</h3>
+          <p class="hint">The till picks one per receipt; it comes off before tax. "Needs ID" asks for the ID number and the name on it (Senior Citizen, PWD).</p>
+          <table>
+            <thead><tr><th>Discount</th><th class="num">%</th><th>Needs ID</th><th></th></tr></thead>
+            <tbody id="discount-rows"></tbody>
+          </table>
+          <form id="discount-form" class="inline-form screen-only" novalidate>
+            <input name="name" maxlength="40" placeholder="New discount, e.g. Staff meal" aria-label="Discount name" required autocomplete="off">
+            <input name="percent" inputmode="decimal" placeholder="%" aria-label="Percent off" autocomplete="off">
+            <label class="check"><input type="checkbox" name="needsId"> Needs ID</label>
+            <button class="btn primary" type="submit">Add</button>
+          </form>
+          <p id="discount-error" class="status error" role="alert"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel security" aria-labelledby="security-heading" data-print="staff" data-tab="staff">
       <h2 id="security-heading">Staff &amp; sign-in</h2>
       <p class="hint">Each person signs in with their own Face ID, Touch ID or fingerprint, so every sale, edit and void shows who did it.
         Fingerprints and faces stay on the device; only a key is saved here.</p>
@@ -215,7 +310,7 @@
         </div>
       </div>
     </section>
-    <section id="inventory" class="panel" aria-labelledby="inventory-heading">
+    <section id="inventory" class="panel" aria-labelledby="inventory-heading" data-print="inventory" data-tab="inventory">
       <h2 id="inventory-heading">Inventory <span id="inv-count" class="pill"></span>
         <a class="btn small inv-open" href="/inventory">Open inventory screen</a></h2>
       <div id="to-buy" class="to-buy" hidden>
@@ -237,6 +332,28 @@
     </section>
   </main>
 
+  <dialog id="print-dialog" class="sheet" aria-labelledby="print-title">
+    <form id="print-form" novalidate>
+      <h2 id="print-title">Print or save as PDF</h2>
+      <p class="hint">Pick what to include. On the print screen, choose <strong>Save as PDF</strong> as the printer to get a PDF file.</p>
+      <fieldset class="print-choices">
+        <legend class="sr-only">What to include</legend>
+        <label class="check"><input type="checkbox" name="part" value="day" checked><span>Day report<small id="print-day-label">Sales, items sold, every receipt in full and the activity log</small></span></label>
+        <label class="check"><input type="checkbox" name="part" value="history"><span>Last 30 days<small>Receipts, sales and voids per day</small></span></label>
+        <label class="check"><input type="checkbox" name="part" value="perf"><span>Performance<small id="print-perf-label">The period shown, with chart, events, best sellers and the numbers table</small></span></label>
+        <label class="check"><input type="checkbox" name="part" value="inventory"><span>Inventory<small>To-buy list, stock on hand and recent changes</small></span></label>
+        <label class="check"><input type="checkbox" name="part" value="setup"><span>Floor plan, add-ons &amp; discounts<small>The table map and what the till offers</small></span></label>
+        <label class="check"><input type="checkbox" name="part" value="staff"><span>Staff &amp; sign-in<small>Staff list and their devices</small></span></label>
+      </fieldset>
+      <button type="button" id="print-all" class="link">Select everything</button>
+      <p id="print-error" class="status error" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-close-print>Cancel</button>
+        <button type="submit" class="btn primary">Print / Save as PDF</button>
+      </div>
+    </form>
+  </dialog>
+
   <script src="/socket.io/socket.io.js"></script>
   <script src="/common.js"></script>
   <script src="/vendor/webauthn.js"></script>
@@ -250,13 +367,21 @@
     let selectedDate = null;    // null = today
     let lastData = null;
 
-    function showToast(text) {
-      const toast = $('toast');
-      toast.textContent = text;
-      toast.hidden = false;
-      clearTimeout(showToast.timer);
-      showToast.timer = setTimeout(() => (toast.hidden = true), 6000);
+    setupUndo($('undo-btn'));
+
+    // ===== Sections: one tab at a time on screen (printing picks its own parts) =====
+    const TAB_KEY = 'admin.tab';
+    function showTab(tab) {
+      document.body.dataset.tab = tab;
+      for (const b of document.querySelectorAll('#admin-tabs [data-tab]')) b.classList.toggle('active', b.dataset.tab === tab);
+      try { localStorage.setItem(TAB_KEY, tab); } catch {}
+      if (tab === 'perf' && perfData) renderPerformance(); // the chart sizes itself to the space
+      window.scrollTo({ top: 0 });
     }
+    $('admin-tabs').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-tab]');
+      if (b) showTab(b.dataset.tab);
+    });
 
     // ===== Dates =====
     const parseDate = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -265,6 +390,7 @@
     const shiftDate = (s, days) => { const d = parseDate(s); d.setDate(d.getDate() + days); return formatDate(d); };
 
     function selectDate(date) {
+      if (document.body.dataset.tab !== 'day') showTab('day');
       selectedDate = date;
       expanded.clear();
       newestSeenId = null;
@@ -282,8 +408,12 @@
 
     function receiptDetail(o, logs) {
       const lines = o.items.map((i) =>
-        `<li><span>${i.qty} × ${esc(i.name)} @ ${money(i.unit_price_cents)}</span><span>${money(i.qty * i.unit_price_cents)}</span></li>`).join('');
+        `<li><span>${i.qty} × ${esc(i.name)} @ ${money(i.unit_price_cents)}${i.addons.length ? ` <small class="muted">+ ${esc(addonText(i.addons))}</small>` : ''}${i.note ? ` <small class="muted">“${esc(i.note)}”</small>` : ''}</span><span>${money(i.qty * i.unit_price_cents)}</span></li>`).join('');
       const extra = [];
+      if (o.table) extra.push(`<li><span>Table</span><span>${esc(o.table.name)} · ${o.table.guests} guest${o.table.guests === 1 ? '' : 's'}${o.table.vip ? ' · VIP' : ''}</span></li>`);
+      if (o.discount_cents) {
+        extra.push(`<li><span>${esc(o.discount_name)} ${o.discount_percent}%${o.discount_holder ? ` · ${esc(o.discount_holder)}` : ''}${o.discount_ref ? ` · ID ${esc(o.discount_ref)}` : ''}</span><span>−${money(o.discount_cents)}</span></li>`);
+      }
       if (o.tax_cents) extra.push(`<li><span>Tax</span><span>${money(o.tax_cents)}</span></li>`);
       extra.push(`<li><strong>Total</strong><strong>${money(o.total_cents)}</strong></li>`);
       if (o.staff_name) extra.push(`<li><span>Rung up by</span><span>${esc(o.staff_name)}</span></li>`);
@@ -326,7 +456,7 @@
             const kitchen = ['none', 'cancelled'].includes(o.kitchen_status) ? '—' : `<span class="pill ${o.kitchen_status}">${o.kitchen_status}</span>`;
             const row = `
               <tr class="receipt ${fresh ? 'fresh' : ''} ${voided ? 'voided' : ''}" data-id="${o.id}">
-                <td>#${label(o)}${o.station === 'barista' ? ' <span class="pill">barista</span>' : ''}</td>
+                <td>#${label(o)}${o.station === 'barista' ? ' <span class="pill">barista</span>' : ''}${o.table ? ` <span class="pill table-pill">${esc(o.table.name)}</span>` : ''}</td>
                 <td>${timeOf(o.created_at)}</td>
                 <td class="num">${itemCount}</td>
                 <td>${status}</td>
@@ -338,11 +468,67 @@
         : '<tr><td colspan="6" class="empty">No receipts</td></tr>';
       if (data.isToday) newestSeenId = orders.length ? Math.max(newestSeenId ?? 0, ...orders.map((o) => o.id)) : (newestSeenId ?? 0);
 
+      renderService(data);
+      $('logs-count').textContent = logs.length || '';
       $('logs').innerHTML = logs.length
         ? logs.map((l) => `<li><span class="log-time">${timeOf(l.at)}</span><span class="log-actor">${esc(actorOf(l))}</span><span>${esc(l.message)}</span></li>`).join('')
         : '<li class="empty">Nothing logged</li>';
       renderCalendar(); // mark the chosen day
       renderFullCalendar();
+    }
+
+    // ===== Service: tables, guests, staff and comments =====
+    const durationText = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`);
+    const stars = (n) => `<span class="stars-show" aria-label="${n} of 5 stars">${'★'.repeat(n)}<span>${'★'.repeat(5 - n)}</span></span>`;
+    const kpi = (name, value, note = '') => `<div class="tile"><div class="label">${name}</div><div class="value">${value}</div>${note ? `<div class="delta">${note}</div>` : ''}</div>`;
+
+    // The key numbers for table service: guests, stay, kitchen speed, spend per guest, rating, discounts.
+    function serviceTiles(sv) {
+      return [
+        kpi('Guests seated', count(sv.guests), `${plural(sv.parties, 'table')} · ${sv.vip_parties} VIP · ${sv.repeat_parties} repeat`),
+        kpi('Average stay', sv.avg_stay_minutes === null ? '–' : durationText(sv.avg_stay_minutes), 'arrival to leaving'),
+        kpi('Kitchen time', sv.avg_kitchen_minutes === null ? '–' : `${sv.avg_kitchen_minutes} min`, `order to ready · ${plural(sv.kitchen_tickets, 'ticket')}`),
+        kpi('Spend per guest', sv.per_guest_cents === null ? '–' : money(sv.per_guest_cents), `${sv.dine_in_receipts} dine-in · ${sv.takeout_receipts} take-out`),
+        kpi('Customer rating', sv.avg_rating === null ? '–' : `${sv.avg_rating} ★`, plural(sv.feedback_count, 'comment')),
+        kpi('Discounts given', money(sv.discount_cents), plural(sv.discount_count, 'receipt')),
+      ].join('');
+    }
+
+    function renderService(data) {
+      $('service-tiles').innerHTML = serviceTiles(data.service);
+      const parties = data.parties ?? [];
+      $('parties-count').textContent = `${plural(parties.length, 'table')} · ${plural(parties.reduce((n, p) => n + p.guests, 0), 'guest')}`;
+      $('parties').innerHTML = parties.length
+        ? parties.map((p) => `
+            <tr>
+              <td><strong>${esc(p.table_name ?? '–')}</strong></td>
+              <td class="num">${p.guests}</td>
+              <td>${[p.vip ? '<span class="pill vip">VIP</span>' : '', p.repeat_customer ? '<span class="pill">repeat</span>' : '', p.label ? esc(p.label) : ''].filter(Boolean).join(' ') || '<span class="muted">–</span>'}</td>
+              <td>${timeOf(p.arrived_at)}</td>
+              <td>${p.first_order_at ? timeOf(p.first_order_at) : '–'}${p.orders.length > 1 ? ` <small class="muted">${p.orders.map((o) => '#' + esc(o.receipt_label)).join(' ')}</small>` : ''}</td>
+              <td>${p.left_at ? timeOf(p.left_at) : '<span class="pill ready">still seated</span>'}</td>
+              <td class="num">${minutesText(p.arrived_at, p.left_at ?? undefined)}</td>
+              <td class="num">${money(p.spent_cents)}</td>
+              <td class="wrap">${p.feedback.map((f) => `${f.rating ? stars(f.rating) : ''} ${f.comment ? esc(f.comment) : ''}`).join('<br>')}</td>
+            </tr>`).join('')
+        : '<tr><td colspan="9" class="empty">No tables seated</td></tr>';
+
+      $('staff-stats').innerHTML = (data.staff ?? []).length
+        ? data.staff.map((m) => `
+            <tr><td>${esc(m.name)}</td><td class="num">${m.receipts}</td><td class="num">${money(m.gross_cents)}</td>
+              <td class="num">${m.receipts ? money(Math.round(m.gross_cents / m.receipts)) : '–'}</td>
+              <td class="num">${m.voids || '–'}</td><td class="num">${m.edited || '–'}</td><td class="num">${m.discount_cents ? money(m.discount_cents) : '–'}</td></tr>`).join('')
+        : '<tr><td colspan="7" class="empty">No sales</td></tr>';
+
+      const feedback = data.feedback ?? [];
+      $('feedback-avg').textContent = data.service.avg_rating === null ? plural(feedback.length, 'comment') : `${data.service.avg_rating} ★ average`;
+      $('feedback-list').innerHTML = feedback.length
+        ? feedback.map((f) => `
+            <li>
+              <div>${f.rating ? stars(f.rating) : ''}<span class="muted">${timeOf(f.at)} · ${esc(f.table_name ?? (f.receipt_label ? `#${f.receipt_label}` : 'take-out'))} · noted by ${esc(actorOf(f))}</span></div>
+              ${f.comment ? `<p>${esc(f.comment)}</p>` : ''}
+            </li>`).join('')
+        : '<li class="empty">No comments yet</li>';
     }
 
     async function load() {
@@ -486,6 +672,7 @@
         <div class="tile"><div class="label">Average per day</div><div class="value">${d.elapsedDays ? money(perDay) : '–'}</div>
           <div class="delta">${s.trading_days} of ${d.elapsedDays} day${d.elapsedDays === 1 ? '' : 's'} with sales</div></div>
         <div class="tile"><div class="label">Voided</div><div class="value">${s.void_count}<small> · ${money(s.void_cents)}</small></div></div>`;
+      $('perf-service').innerHTML = d.service ? serviceTiles(d.service) : '';
 
       const full = perfUnit === 'calendar';
       document.querySelector('.perf-visuals').hidden = full;
@@ -648,10 +835,12 @@
       }
       const hide = e.target.closest('[data-hide-event]'), del = e.target.closest('[data-delete-event]');
       try {
-        if (hide) await api('/api/admin/events/visibility', { method: 'POST', body: { key: hide.dataset.hideEvent, hidden: true } });
-        else if (del) {
-          if (!confirm('Delete this event?')) return;
-          await api(`/api/admin/events/${del.dataset.deleteEvent}`, { method: 'DELETE' });
+        if (hide) {
+          const { undo } = await api('/api/admin/events/visibility', { method: 'POST', body: { key: hide.dataset.hideEvent, hidden: true } });
+          showToast('Event hidden', undo);
+        } else if (del) {
+          const { undo } = await api(`/api/admin/events/${del.dataset.deleteEvent}`, { method: 'DELETE' });
+          showToast('Event deleted', undo);
         } else return;
         loadPerformance();
       } catch (err) { showToast(err.message); }
@@ -660,7 +849,8 @@
       const show = e.target.closest('[data-show-event]');
       if (!show) return;
       try {
-        await api('/api/admin/events/visibility', { method: 'POST', body: { key: show.dataset.showEvent, hidden: false } });
+        const { undo } = await api('/api/admin/events/visibility', { method: 'POST', body: { key: show.dataset.showEvent, hidden: false } });
+        showToast('Event shown again', undo);
         loadPerformance();
       } catch (err) { showToast(err.message); }
     });
@@ -670,10 +860,10 @@
       $('event-error').textContent = '';
       if (f.start.value && !f.end.value) f.end.value = f.start.value; // one-day event
       try {
-        await api('/api/admin/events', { method: 'POST', body: {
+        const { undo } = await api('/api/admin/events', { method: 'POST', body: {
           name: f.name.value.trim(), start: f.start.value, end: f.end.value, kind: f.kind.value, note: f.note.value,
         } });
-        showToast(`Added ${f.name.value.trim()}`);
+        showToast(`Added ${f.name.value.trim()}`, undo);
         perfAnchor = f.start.value; // jump to the event
         f.reset();
         loadPerformance();
@@ -1128,9 +1318,9 @@
       }
       form.querySelectorAll('button').forEach((b) => (b.disabled = true));
       try {
-        await api(`/api/admin/menu-requests/${form.dataset.id}`, { method: 'POST', body });
+        const { undo } = await api(`/api/admin/menu-requests/${form.dataset.id}`, { method: 'POST', body });
         document.activeElement?.blur();
-        showToast(decision === 'approve' ? `"${body.name}" is now on the menu` : 'Request rejected');
+        showToast(decision === 'approve' ? `"${body.name}" is now on the menu` : 'Request rejected', undo);
         await loadRequests();
       } catch (err) {
         error.textContent = err.message;
@@ -1147,9 +1337,64 @@
       if (button) decide(button.closest('form'), 'reject');
     });
 
+    // ===== Print / save as PDF =====
+    // Uses the device's own print screen, which offers "Save as PDF" on Mac, Windows, iPad and Android.
+    // Only the chosen parts are printed; receipts print with their full details.
+    const printForm = $('print-form');
+    let restorePrint = null;
+
+    $('print-open').addEventListener('click', () => {
+      $('print-error').textContent = '';
+      if (lastData) $('print-day-label').textContent = `${longDate(lastData.date)}: sales, items sold, every receipt in full and the activity log`;
+      if (perfData) $('print-perf-label').textContent = `${$('perf-title').textContent}: chart, events, best sellers and the numbers table`;
+      $('print-dialog').showModal();
+    });
+    document.querySelector('[data-close-print]').addEventListener('click', () => $('print-dialog').close());
+    $('print-all').addEventListener('click', () => printForm.querySelectorAll('[name=part]').forEach((c) => (c.checked = true)));
+
+    printForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const parts = [...printForm.querySelectorAll('[name=part]:checked')].map((c) => c.value);
+      if (!parts.length) return ($('print-error').textContent = 'Pick at least one thing to print.');
+      $('print-dialog').close();
+      restorePrint?.(); // a previous print that never reported back
+
+      // Lay the page out for paper: chosen parts only, every receipt opened, the numbers table shown.
+      for (const el of document.querySelectorAll('[data-print]')) el.classList.toggle('print-on', parts.includes(el.dataset.print));
+      document.body.dataset.printing = '';
+      const openBefore = new Set(expanded);
+      const numbers = document.querySelector('.perf-table');
+      const numbersWereOpen = numbers.open;
+      if (parts.includes('day') && lastData) {
+        for (const o of lastData.orders) expanded.add(o.id);
+        render(lastData);
+      }
+      numbers.open = true;
+      const logPanel = document.querySelector('.log-panel');
+      const logWasOpen = logPanel.open;
+      logPanel.open = true;
+      $('print-meta').textContent = `Printed ${new Date().toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}`;
+
+      restorePrint = () => {
+        restorePrint = null;
+        delete document.body.dataset.printing;
+        for (const el of document.querySelectorAll('.print-on')) el.classList.remove('print-on');
+        expanded.clear();
+        for (const id of openBefore) expanded.add(id);
+        if (lastData) render(lastData);
+        numbers.open = numbersWereOpen;
+        logPanel.open = logWasOpen;
+      };
+      // Some tablets never report that printing finished; the print layout then simply stays until the
+      // next print, which is harmless on screen (only opened receipts show).
+      window.addEventListener('afterprint', () => restorePrint?.(), { once: true });
+      // Give the browser a moment to lay out the opened receipts before the print screen captures them.
+      setTimeout(() => window.print(), 100);
+    });
+
     // ===== Inventory =====
     const qty = (n) => Number(Number(n).toFixed(3)).toLocaleString('en-PH', { maximumFractionDigits: 3 });
-    const STOCK_KIND = { added: 'added', count: 'counted', received: 'received', used: 'used / wasted', edited: 'changed' };
+    const STOCK_KIND = { added: 'added', count: 'counted', received: 'received', used: 'used / wasted', edited: 'changed', undone: 'undone' };
     let inventory = null;
 
     function renderInventory() {
@@ -1157,6 +1402,8 @@
       const low = items.filter((i) => i.low);
       $('inv-count').textContent = low.length ? `${low.length} to buy` : `${items.length} item${items.length === 1 ? '' : 's'}`;
       $('inv-count').className = low.length ? 'pill void' : 'pill';
+      $('tab-inv').hidden = !low.length;
+      $('tab-inv').textContent = low.length;
       $('to-buy').hidden = low.length === 0;
       $('to-buy-list').innerHTML = low.map((i) => `
         <li><strong>${esc(i.name)}</strong>
@@ -1201,9 +1448,9 @@
         return showToast('Enter a number for the reorder level');
       }
       try {
-        await api(`/api/admin/inventory/${item.id}`, { method: 'PATCH', body: { threshold } });
+        const { undo } = await api(`/api/admin/inventory/${item.id}`, { method: 'PATCH', body: { threshold } });
         input.blur();
-        showToast(`${item.name}: reorder below ${qty(threshold)} ${item.unit}`);
+        showToast(`${item.name}: reorder below ${qty(threshold)} ${item.unit}`, undo);
         loadInventory();
       } catch (err) {
         input.value = qty(item.threshold);
@@ -1220,10 +1467,9 @@
       const button = e.target.closest('[data-remove-item]');
       if (!button) return;
       const item = inventory.items.find((i) => i.id === Number(button.dataset.removeItem));
-      if (!confirm(`Stop tracking ${item.name}? Its history is kept.`)) return;
       try {
-        await api(`/api/admin/inventory/${item.id}`, { method: 'DELETE' });
-        showToast(`Stopped tracking ${item.name}`);
+        const { undo } = await api(`/api/admin/inventory/${item.id}`, { method: 'DELETE' });
+        showToast(`Stopped tracking ${item.name}`, undo);
         loadInventory();
       } catch (err) {
         showToast(err.message);
@@ -1249,12 +1495,325 @@
       });
     }
 
+    // ===== Floor plan editor =====
+    let setup = null;         // /api/admin/setup: floor, add-ons, discounts, menu categories
+    let floorSelected = null; // table or landmark being changed
+    let drag = null;
+    const floorSvgEl = $('floor-edit');
+    const findFloor = (id) => setup.tables.find((t) => t.id === id);
+
+    async function loadSetup() {
+      try {
+        setup = await api('/api/admin/setup');
+        if (!drag) renderSetup();
+      } catch {}
+    }
+    function renderSetup() {
+      renderFloorEditor();
+      renderExtras();
+    }
+
+    function renderFloorEditor() {
+      floorSvgEl.innerHTML = floorSvg(setup, (t) => {
+        const party = setup.parties.find((p) => p.table_id === t.id);
+        return {
+          cls: [party ? 'busy' : '', party?.vip ? 'vip' : '', t.id === floorSelected ? 'selected' : ''].join(' '),
+          line: party ? `${party.guests} seated` : `${t.seats} seats`,
+        };
+      });
+      floorSvgEl.querySelector(`.fl-landmark[data-id="${floorSelected}"]`)?.classList.add('selected');
+      if (!$('floor-side').contains(document.activeElement)) renderFloorSide();
+    }
+
+    function renderFloorSide() {
+      const item = floorSelected && findFloor(floorSelected);
+      const tables = setup.tables.filter((t) => t.kind === 'table');
+      if (!item) {
+        $('floor-side').innerHTML = `
+          <p><strong>${plural(tables.length, 'table')}</strong> · ${plural(tables.reduce((n, t) => n + t.seats, 0), 'seat')}</p>
+          <p class="hint">${tables.filter((t) => t.seats === 2).length} two-seaters · ${tables.filter((t) => t.seats === 4).length} four-seaters</p>
+          <p class="hint">Tap a table or landmark to change it. Arrow keys move the selected one.</p>`;
+        return;
+      }
+      const isTable = item.kind === 'table';
+      $('floor-side').innerHTML = `
+        <form id="floor-item-form" class="panel-form" novalidate>
+          <h3 class="perf-sub">${isTable ? 'Table' : 'Landmark'}</h3>
+          <label>Name <input name="name" maxlength="20" value="${esc(item.name)}" required autocomplete="off"></label>
+          ${isTable ? `
+            <fieldset class="seat-choice"><legend>Seats</legend>
+              <label class="check"><input type="radio" name="seats" value="2"${item.seats === 2 ? ' checked' : ''}> 2 seats</label>
+              <label class="check"><input type="radio" name="seats" value="4"${item.seats === 4 ? ' checked' : ''}> 4 seats</label>
+            </fieldset>`
+          : `<div class="size-row"><label>Width <input name="w" inputmode="numeric" value="${item.w}"></label><label>Depth <input name="h" inputmode="numeric" value="${item.h}"></label></div>`}
+          <div class="panel-actions wrap">
+            <button type="submit" class="btn primary">Save</button>
+            <button type="button" class="btn" data-turn>Turn</button>
+            <button type="button" class="btn danger-outline" data-remove-floor>Remove</button>
+            <button type="button" class="link" data-deselect>Done</button>
+          </div>
+          <p id="floor-error" class="status error" role="alert"></p>
+        </form>`;
+    }
+
+    async function changeFloor(item, body, text) {
+      try {
+        const result = await api(`/api/admin/floor/${item.id}`, { method: 'PATCH', body });
+        Object.assign(item, { x: result.x, y: result.y, w: result.w, h: result.h, name: result.name, seats: result.seats });
+        renderFloorEditor();
+        showToast(text ?? result.undo?.label ?? `Saved ${result.name}`, result.undo);
+        return true;
+      } catch (err) {
+        if ($('floor-error')) $('floor-error').textContent = err.message;
+        else showToast(err.message);
+        loadSetup();
+        return false;
+      }
+    }
+
+    // Drag a table or landmark to move it (snaps to a 10-unit grid); a tap without moving selects it.
+    const svgPoint = (e) => {
+      const point = floorSvgEl.createSVGPoint();
+      point.x = e.clientX;
+      point.y = e.clientY;
+      return point.matrixTransform(floorSvgEl.getScreenCTM().inverse());
+    };
+    floorSvgEl.addEventListener('pointerdown', (e) => {
+      const g = e.target.closest('[data-id]');
+      if (!g || !setup) return;
+      drag = { item: findFloor(Number(g.dataset.id)), g, start: svgPoint(e), dx: 0, dy: 0, moved: false };
+      floorSvgEl.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    floorSvgEl.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const p = svgPoint(e);
+      const { item } = drag;
+      if (Math.abs(p.x - drag.start.x) + Math.abs(p.y - drag.start.y) > 6) drag.moved = true;
+      if (!drag.moved) return;
+      const floorSize = setup.floor;
+      drag.dx = Math.min(Math.max(Math.round((p.x - drag.start.x) / 10) * 10, -item.x), floorSize.w - item.w - item.x);
+      drag.dy = Math.min(Math.max(Math.round((p.y - drag.start.y) / 10) * 10, -item.y), floorSize.h - item.h - item.y);
+      drag.g.setAttribute('transform', `translate(${drag.dx} ${drag.dy})`);
+      drag.g.classList.add('dragging');
+    });
+    floorSvgEl.addEventListener('pointerup', () => {
+      const d = drag;
+      drag = null;
+      if (!d) return;
+      if (!d.moved) {
+        floorSelected = d.item.id === floorSelected ? null : d.item.id;
+        return renderFloorEditor();
+      }
+      if (!d.dx && !d.dy) return renderFloorEditor();
+      floorSelected = d.item.id;
+      changeFloor(d.item, { x: d.item.x + d.dx, y: d.item.y + d.dy });
+    });
+    floorSvgEl.addEventListener('pointercancel', () => {
+      drag = null;
+      renderFloorEditor();
+    });
+    floorSvgEl.addEventListener('keydown', (e) => {
+      const item = floorSelected && findFloor(floorSelected);
+      const step = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[e.key];
+      if (!item || !step) return;
+      e.preventDefault();
+      changeFloor(item, { x: item.x + step[0], y: item.y + step[1] });
+    });
+
+    document.querySelector('.floor-tools').addEventListener('click', async (e) => {
+      const add = e.target.closest('[data-add-table], [data-add-landmark]');
+      if (!add || !setup) return;
+      const body = add.dataset.addTable
+        ? { kind: 'table', seats: Number(add.dataset.addTable), name: nextTableName() }
+        : { kind: 'landmark', name: prompt('What is it? (e.g. Counter, Door, Wall, Restroom)', 'Wall')?.trim(), w: 160, h: 40 };
+      if (!body.name) return;
+      try {
+        const added = await api('/api/admin/floor', { method: 'POST', body: { ...body, x: 440, y: 280 } });
+        floorSelected = added.id;
+        showToast(`Added ${added.name} in the middle of the floor. Drag it into place.`, added.undo);
+        loadSetup();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    function nextTableName() {
+      const numbers = setup.tables.map((t) => Number(/^T(\d+)$/i.exec(t.name)?.[1] ?? 0));
+      return `T${Math.max(0, ...numbers) + 1}`;
+    }
+
+    $('floor-side').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const item = findFloor(floorSelected);
+      const body = { name: f.name.value.trim() };
+      if (item.kind === 'table') body.seats = Number(f.seats.value);
+      else Object.assign(body, { w: Number(f.w.value), h: Number(f.h.value) });
+      if (await changeFloor(item, body)) document.activeElement?.blur();
+    });
+    $('floor-side').addEventListener('click', async (e) => {
+      const item = floorSelected && findFloor(floorSelected);
+      if (!item) return;
+      if (e.target.closest('[data-deselect]')) {
+        floorSelected = null;
+        return renderFloorEditor();
+      }
+      if (e.target.closest('[data-turn]')) {
+        changeFloor(item, item.kind === 'table' ? { turned: !(item.h > item.w) } : { w: item.h, h: item.w }, `Turned ${item.name}`);
+      } else if (e.target.closest('[data-remove-floor]')) {
+        try {
+          const { undo } = await api(`/api/admin/floor/${item.id}`, { method: 'DELETE' });
+          floorSelected = null;
+          showToast(`Removed ${item.name}`, undo);
+          loadSetup();
+        } catch (err) {
+          showToast(err.message);
+        }
+      }
+    });
+
+    // ===== Add-ons and discounts =====
+    const newAddonCats = new Set();
+
+    function renderExtras() {
+      if (document.querySelector('#addon-rows :focus, #discount-rows :focus')) return; // don't redraw under the owner's typing
+      const cats = setup.categories;
+      const catChips = (chosen, attrs) => cats.map((c) =>
+        `<button type="button" class="cat-chip${chosen.includes(c) ? ' on' : ''}" aria-pressed="${chosen.includes(c)}" ${attrs} data-cat="${esc(c)}">${esc(c)}</button>`).join('');
+      $('addon-rows').innerHTML = setup.addons.length
+        ? setup.addons.map((a) => `
+            <tr>
+              <td>${esc(a.name)}</td>
+              <td class="num"><input class="inv-threshold" data-addon-price="${a.id}" value="${(a.price_cents / 100).toFixed(2)}" inputmode="decimal" aria-label="Price of ${esc(a.name)}"></td>
+              <td class="wrap"><div class="cat-picks">${catChips(a.categories, `data-addon-cat="${a.id}"`)}</div>${a.categories.length ? '' : '<small class="muted">every item</small>'}</td>
+              <td class="num"><button class="btn small danger-outline" data-remove-addon="${a.id}">Remove</button></td>
+            </tr>`).join('')
+        : '<tr><td colspan="4" class="empty">No add-ons yet</td></tr>';
+      $('addon-cats').innerHTML = catChips([...newAddonCats], 'data-new-cat');
+      $('discount-rows').innerHTML = setup.discounts.length
+        ? setup.discounts.map((d) => `
+            <tr>
+              <td>${esc(d.name)}</td>
+              <td class="num"><input class="inv-threshold" data-discount-percent="${d.id}" value="${d.percent}" inputmode="decimal" aria-label="Percent off for ${esc(d.name)}"></td>
+              <td><label class="toggle"><input type="checkbox" data-discount-id="${d.id}"${d.needs_id ? ' checked' : ''}> ID number &amp; name</label></td>
+              <td class="num"><button class="btn small danger-outline" data-remove-discount="${d.id}">Remove</button></td>
+            </tr>`).join('')
+        : '<tr><td colspan="4" class="empty">No discounts yet</td></tr>';
+    }
+
+    async function saveExtra(path, method, body, text) {
+      try {
+        const { undo } = await api(path, { method, body });
+        document.activeElement?.blur();
+        showToast(text, undo);
+      } catch (err) {
+        showToast(err.message);
+      }
+      loadSetup();
+    }
+
+    $('addon-rows').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-addon-cat]');
+      const remove = e.target.closest('[data-remove-addon]');
+      if (chip) {
+        const addon = setup.addons.find((a) => a.id === Number(chip.dataset.addonCat));
+        const cats = new Set(addon.categories);
+        if (cats.has(chip.dataset.cat)) cats.delete(chip.dataset.cat);
+        else cats.add(chip.dataset.cat);
+        saveExtra(`/api/admin/addons/${addon.id}`, 'PATCH', { categories: [...cats] },
+          `${addon.name}: ${cats.size ? [...cats].join(', ') : 'every item'}`);
+      } else if (remove) {
+        const addon = setup.addons.find((a) => a.id === Number(remove.dataset.removeAddon));
+        saveExtra(`/api/admin/addons/${addon.id}`, 'DELETE', undefined, `Removed ${addon.name}`);
+      }
+    });
+    $('addon-rows').addEventListener('change', (e) => {
+      const input = e.target.closest('[data-addon-price]');
+      if (!input) return;
+      const addon = setup.addons.find((a) => a.id === Number(input.dataset.addonPrice));
+      const priceCents = input.value.trim() === '' ? 0 : parseMoney(input.value);
+      if (!Number.isFinite(priceCents)) {
+        input.value = (addon.price_cents / 100).toFixed(2);
+        return showToast('Enter a price, or 0 for free');
+      }
+      saveExtra(`/api/admin/addons/${addon.id}`, 'PATCH', { priceCents }, `${addon.name}: ${priceCents ? money(priceCents) : 'free'}`);
+    });
+    $('addon-cats').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-new-cat]');
+      if (!chip) return;
+      if (newAddonCats.has(chip.dataset.cat)) newAddonCats.delete(chip.dataset.cat);
+      else newAddonCats.add(chip.dataset.cat);
+      renderExtras();
+    });
+    $('addon-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const priceCents = f.price.value.trim() === '' ? 0 : parseMoney(f.price.value);
+      $('addon-error').textContent = '';
+      if (!f.name.value.trim()) return ($('addon-error').textContent = 'Give the add-on a name.');
+      if (!Number.isFinite(priceCents)) return ($('addon-error').textContent = 'Enter a price, or 0 for free.');
+      try {
+        const { undo } = await api('/api/admin/addons', { method: 'POST', body: { name: f.name.value.trim(), priceCents, categories: [...newAddonCats] } });
+        showToast(`Added ${f.name.value.trim()}`, undo);
+        f.reset();
+        newAddonCats.clear();
+        loadSetup();
+      } catch (err) {
+        $('addon-error').textContent = err.message;
+      }
+    });
+
+    $('discount-rows').addEventListener('change', (e) => {
+      const percent = e.target.closest('[data-discount-percent]');
+      const needsId = e.target.closest('[data-discount-id]');
+      const d = setup.discounts.find((x) => x.id === Number(percent?.dataset.discountPercent ?? needsId?.dataset.discountId));
+      if (!d) return;
+      if (percent) saveExtra(`/api/admin/discounts/${d.id}`, 'PATCH', { percent: Number(percent.value.replace('%', '')) }, `${d.name}: ${percent.value}%`);
+      else saveExtra(`/api/admin/discounts/${d.id}`, 'PATCH', { needsId: needsId.checked }, `${d.name}: ${needsId.checked ? 'asks for the ID' : 'no ID needed'}`);
+    });
+    $('discount-rows').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.matches('input')) e.target.blur();
+    });
+    $('addon-rows').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.matches('input')) e.target.blur();
+    });
+    $('discount-rows').addEventListener('click', (e) => {
+      const remove = e.target.closest('[data-remove-discount]');
+      if (!remove) return;
+      const d = setup.discounts.find((x) => x.id === Number(remove.dataset.removeDiscount));
+      saveExtra(`/api/admin/discounts/${d.id}`, 'DELETE', undefined, `Removed ${d.name}`);
+    });
+    $('discount-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      $('discount-error').textContent = '';
+      try {
+        const { undo } = await api('/api/admin/discounts', { method: 'POST', body: {
+          name: f.name.value.trim(), percent: Number(f.percent.value.replace('%', '')), needsId: f.needsId.checked,
+        } });
+        showToast(`Added ${f.name.value.trim()}`, undo);
+        f.reset();
+        loadSetup();
+      } catch (err) {
+        $('discount-error').textContent = err.message;
+      }
+    });
+
     // ===== Live updates =====
-    socket.on('connect', () => { load(); loadHistory(); loadRequests(); loadPerformance(); loadSecurity(); loadInventory(); });
+    socket.on('connect', () => { load(); loadHistory(); loadRequests(); loadPerformance(); loadSecurity(); loadInventory(); loadSetup(); });
+    socket.on('floor.updated', () => { loadSetup(); if (!selectedDate || lastData?.isToday) load(); });
+    socket.on('feedback.updated', refresh);
+    // Something was undone, here or on another screen.
+    const reloadAll = () => { refresh(); loadSetup(); loadInventory(); loadRequests(); };
+    socket.on('undo.done', reloadAll);
+    window.addEventListener('undone', reloadAll);
+    let savedTab = 'day';
+    try { savedTab = localStorage.getItem(TAB_KEY) ?? 'day'; } catch {}
+    showTab(document.querySelector(`#admin-tabs [data-tab="${savedTab}"]`) ? savedTab : 'day');
     socket.on('security.updated', () => { loadSecurity(); load(); });
     for (const event of ['order.created', 'order.updated', 'ticket.updated']) socket.on(event, refresh);
     socket.on('menu.requested', () => { loadRequests(); refresh(); });
-    socket.on('menu.updated', () => { loadRequests(); refresh(); });
+    socket.on('menu.updated', () => { loadRequests(); refresh(); loadSetup(); });
     socket.on('order.updated', (o) => {
       if (o.status === 'voided') showToast(`Receipt #${label(o)} was voided: ${o.void_reason}`);
     });

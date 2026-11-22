@@ -16,13 +16,14 @@
 <body class="stock-page">
   <header class="topbar photo">
     <div class="brand">
-      <span class="logo mark" role="img" aria-label="Café Ambiente logo"></span>
+      <a href="/" class="logo mark" aria-label="Café Ambiente – back to all screens" title="All screens"></a>
       <div>
         <div class="brand-name">Café Ambiente</div>
         <div class="brand-sub">Inventory <span id="who"></span></div>
       </div>
     </div>
     <div class="topbar-right">
+      <button id="undo-btn" class="btn ghost small">Undo</button>
       <span id="conn" class="badge">Connecting…</span>
       <button id="logout" class="btn ghost small" onclick="logout()">Log out</button>
     </div>
@@ -96,12 +97,7 @@
     };
     const qty = (n) => Number(n.toFixed(3)).toLocaleString('en-PH', { maximumFractionDigits: 3 });
 
-    function showToast(text) {
-      $('toast').textContent = text;
-      $('toast').hidden = false;
-      clearTimeout(showToast.timer);
-      showToast.timer = setTimeout(() => ($('toast').hidden = true), 5000);
-    }
+    setupUndo($('undo-btn'));
 
     // Show who is signed in. With personal sign-in, "Switch" hands the tablet to the next person.
     api('/api/me').then((me) => {
@@ -173,7 +169,7 @@
           method: 'POST', body: { kind: form.kind.value, amount, note: form.note.value },
         });
         $('stock-dialog').close();
-        showToast(`${item.name}: ${qty(item.quantity)} ${item.unit}${item.low ? ' · low, added to the buying list' : ''}`);
+        showToast(`${item.name}: ${qty(item.quantity)} ${item.unit}${item.low ? ' · low, added to the buying list' : ''}`, item.undo);
         load();
       } catch (err) {
         $('stock-error').textContent = err.status ? err.message : 'No connection. Try again when the internet is back.';
@@ -208,7 +204,7 @@
         });
         $('add-dialog').close();
         $('search').value = '';
-        showToast(`Added ${item.name}`);
+        showToast(`Added ${item.name}`, item.undo);
         load();
       } catch (err) {
         $('add-error').textContent = err.status ? err.message : 'No connection. Try again when the internet is back.';
@@ -221,6 +217,7 @@
 
     socket.on('connect', load);
     socket.on('inventory.updated', load); // someone else changed the stock
+    window.addEventListener('undone', load);
   </script>
 </body>
 </html>

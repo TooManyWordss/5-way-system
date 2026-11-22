@@ -362,6 +362,97 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_inventory_log_item ON inventory_log(item_id);
 `);
 
+db.exec(`
+  -- The café floor seen from above: tables (2 or 4 seats) and landmarks such as the counter or the door.
+  -- x, y, w and h are on a 1000 × 640 floor; the owner arranges them in the admin panel.
+  CREATE TABLE IF NOT EXISTS floor_tables (
+    id     INTEGER PRIMARY KEY,
+    name   TEXT    NOT NULL,
+    kind   TEXT    NOT NULL DEFAULT 'table',    -- table | landmark
+    seats  INTEGER NOT NULL DEFAULT 4,          -- 2 or 4; 0 for a landmark
+    x      REAL    NOT NULL,
+    y      REAL    NOT NULL,
+    w      REAL    NOT NULL,
+    h      REAL    NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1
+  );
+
+  -- A party at a table, from when they sat down until they left.
+  CREATE TABLE IF NOT EXISTS seatings (
+    id              INTEGER PRIMARY KEY,
+    table_id        INTEGER NOT NULL,
+    guests          INTEGER NOT NULL,
+    vip             INTEGER NOT NULL DEFAULT 0,
+    repeat_customer INTEGER NOT NULL DEFAULT 0,
+    label           TEXT,                       -- optional name for the party, e.g. "Santos"
+    arrived_at      TEXT    NOT NULL,
+    left_at         TEXT,                       -- NULL while they're still at the table
+    seated_by       TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_seatings_arrived ON seatings(arrived_at);
+
+  -- Customer experience: a 1–5 rating and/or a comment, for a party at a table or a take-out receipt.
+  CREATE TABLE IF NOT EXISTS feedback (
+    id            INTEGER PRIMARY KEY,
+    at            TEXT    NOT NULL,
+    business_date TEXT    NOT NULL,
+    seating_id    INTEGER,
+    order_id      INTEGER,
+    rating        INTEGER,
+    comment       TEXT,
+    actor         TEXT    NOT NULL,
+    actor_name    TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_feedback_date ON feedback(business_date);
+
+  -- Extras and requests the till can put on an item: "Extra shot +₱30", "No onions" (₱0).
+  CREATE TABLE IF NOT EXISTS addons (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT    NOT NULL,
+    price_cents INTEGER NOT NULL DEFAULT 0,
+    categories  TEXT    NOT NULL DEFAULT '[]',  -- JSON list of menu categories it's offered for; [] = every item
+    active      INTEGER NOT NULL DEFAULT 1
+  );
+
+  -- Discounts the owner sets up, e.g. Senior Citizen 20%. needs_id asks the till for the ID number and name.
+  CREATE TABLE IF NOT EXISTS discounts (
+    id       INTEGER PRIMARY KEY,
+    name     TEXT    NOT NULL,
+    percent  REAL    NOT NULL,
+    needs_id INTEGER NOT NULL DEFAULT 0,
+    active   INTEGER NOT NULL DEFAULT 1
+  );
+
+  -- What each change did, so the screen that made it can undo it (see Undo).
+  CREATE TABLE IF NOT EXISTS undo_log (
+    id            INTEGER PRIMARY KEY,
+    at            TEXT    NOT NULL,
+    business_date TEXT    NOT NULL,
+    role          TEXT    NOT NULL,
+    staff_id      INTEGER NOT NULL DEFAULT 0,
+    label         TEXT    NOT NULL,
+    kind          TEXT    NOT NULL,             -- restore | sale (undoing a sale voids it)
+    changes       TEXT    NOT NULL,             -- JSON: [{ table, key, before, after }]
+    undone_at     TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_undo_actor ON undo_log(role, staff_id, business_date);
+`);
+addMissingColumns('orders', {
+  seating_id: 'INTEGER',          // the party at a table it was served to; NULL = take-out or counter
+  discount_id: 'INTEGER',
+  discount_name: 'TEXT',
+  discount_percent: 'REAL',
+  discount_cents: 'INTEGER NOT NULL DEFAULT 0',
+  discount_ref: 'TEXT',           // ID number (Senior Citizen, PWD…)
+  discount_holder: 'TEXT',        // name on the ID
+});
+addMissingColumns('order_items', {
+  addons: "TEXT NOT NULL DEFAULT '[]'", // JSON [{ id, name, price_cents }] copied at the time of sale; unit_price_cents includes them
+  note: 'TEXT',                          // "no ice", "sauce on the side"
+  ready_at: 'TEXT',                      // the kitchen marked this line ready
+});
+db.exec('CREATE INDEX IF NOT EXISTS idx_orders_seating ON orders(seating_id)');
+
 const getSetting = (key, fallback) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? fallback;
 const setSetting = (key, value) =>
   db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
@@ -398,14 +489,55 @@ if (db.prepare('SELECT COUNT(*) AS n FROM menu_items').get().n === 0) {
   for (const [name, category, pesos, kitchen] of seed) insert.run(name, category, pesos * 100, kitchen);
 }
 
+// A starting floor plan, add-ons and discounts, once. The owner changes them in the admin panel;
+// removing them all doesn't bring the samples back.
+if (getSetting('seeded_floor', '0') === '0') {
+  const insert = db.prepare('INSERT INTO floor_tables (name, kind, seats, x, y, w, h) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  insert.run('Counter', 'landmark', 0, 40, 30, 320, 70);
+  insert.run('Entrance', 'landmark', 0, 850, 580, 120, 40);
+  [[50, 160], [250, 160], [450, 160], [50, 360], [250, 360]].forEach(([x, y], i) => insert.run(`T${i + 1}`, 'table', 4, x, y, 160, 110));
+  [[460, 370], [580, 370], [700, 370], [820, 370]].forEach(([x, y], i) => insert.run(`T${i + 6}`, 'table', 2, x, y, 100, 100));
+  insert.run('VIP 1', 'table', 4, 760, 150, 160, 110);
+  setSetting('seeded_floor', '1');
+}
+if (getSetting('seeded_extras', '0') === '0') {
+  const addon = db.prepare('INSERT INTO addons (name, price_cents, categories) VALUES (?, ?, ?)');
+  for (const [name, pesos, categories] of [
+    ['Extra shot', 30, ['Coffee']],
+    ['Oat milk', 35, ['Coffee']],
+    ['Less sugar', 0, ['Coffee', 'Drinks']],
+    ['Less ice', 0, ['Coffee', 'Drinks']],
+    ['Extra rice', 25, ['Breakfast', 'Mains']],
+    ['Extra egg', 20, ['Breakfast']],
+    ['Extra cheese', 25, ['Mains', 'Snacks']],
+    ['No onions', 0, ['Breakfast', 'Mains', 'Snacks']],
+  ]) addon.run(name, pesos * 100, JSON.stringify(categories));
+  const discount = db.prepare('INSERT INTO discounts (name, percent, needs_id) VALUES (?, ?, ?)');
+  discount.run('Senior Citizen', 20, 1);
+  discount.run('PWD', 20, 1);
+  setSetting('seeded_extras', '1');
+}
+
 function attachItems(orders) {
   if (orders.length === 0) return orders;
   const ids = orders.map((o) => o.id);
   const items = db
     .prepare(`SELECT * FROM order_items WHERE order_id IN (${ids.map(() => '?').join(',')}) ORDER BY id`)
     .all(...ids);
-  const byOrder = new Map(orders.map((o) => [o.id, { ...o, receipt_label: receiptLabel(o), items: [] }]));
-  for (const item of items) byOrder.get(item.order_id).items.push(item);
+  const byOrder = new Map(orders.map((o) => [o.id, { ...o, receipt_label: receiptLabel(o), table: null, items: [] }]));
+  for (const item of items) byOrder.get(item.order_id).items.push({ ...item, addons: JSON.parse(item.addons || '[]') });
+  // The table it was served to, and the party sitting there.
+  const seatingIds = [...new Set(orders.map((o) => o.seating_id).filter(Boolean))];
+  if (seatingIds.length) {
+    const parties = new Map(db
+      .prepare(`SELECT s.*, t.name AS table_name FROM seatings s LEFT JOIN floor_tables t ON t.id = s.table_id
+                 WHERE s.id IN (${seatingIds.map(() => '?').join(',')})`)
+      .all(...seatingIds).map((p) => [p.id, p]));
+    for (const o of byOrder.values()) {
+      const p = parties.get(o.seating_id);
+      if (p) o.table = { seating_id: p.id, table_id: p.table_id, name: p.table_name, guests: p.guests, vip: p.vip, repeat: p.repeat_customer, label: p.label };
+    }
+  }
   return [...byOrder.values()];
 }
 
@@ -422,6 +554,115 @@ function logActivity(req, action, message, orderId = null) {
   ).run(now.toISOString(), localDate(now), req.role, req.staff?.name ?? null, action, orderId, message);
 }
 
+// An error with the HTTP status to answer with, for checks deep inside a change.
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+const cleanText = (value, max) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null);
+
+function transaction(fn) {
+  db.exec('BEGIN');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+// ---------- Undo ----------
+// Every change made on a screen can be undone from that screen, by the same person, for the rest of the day.
+// The rows a change touches are copied before and after it; undoing puts back only the columns it changed,
+// and refuses if someone has changed those again since. The activity log and stock history are never
+// rewritten: the undo is logged as a change of its own.
+
+const KEY_OF = { settings: 'key' };
+const keyOf = (table) => KEY_OF[table] ?? 'id';
+// Rows these tables create are switched off rather than deleted when undone (their history stays linked).
+const SOFT_DELETE = new Set(['floor_tables', 'addons', 'discounts', 'inventory_items']);
+// Rows still pointed at by these can't be deleted by an undo.
+const USED_BY = {
+  seatings: [['orders', 'seating_id'], ['feedback', 'seating_id']],
+  orders: [['order_items', 'order_id'], ['feedback', 'order_id']],
+  menu_items: [['order_items', 'menu_item_id']],
+};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const readRows = ([table, where, ...params]) => db.prepare(`SELECT * FROM ${table} WHERE ${where}`).all(...params);
+
+// Runs `change` in one transaction and saves how to undo it. `rows` returns the rows the change may touch as
+// [table, where, ...params]; it's read before and after, so rows the change creates are found too (point the
+// where at a variable the change fills in). `label` may be a function of the result.
+// Returns { result, undo }, where undo is { id, label } for the screen's Undo button (null if nothing changed).
+function undoable(req, label, rows, change, kind = 'restore') {
+  return transaction(() => {
+    const before = rows().map(readRows);
+    const result = change();
+    const specs = rows();
+    const after = specs.map(readRows);
+    const changes = [];
+    const seen = new Set();
+    specs.forEach(([table], i) => {
+      const key = keyOf(table);
+      const was = new Map(before[i].map((r) => [r[key], r]));
+      const now = new Map(after[i].map((r) => [r[key], r]));
+      for (const k of new Set([...was.keys(), ...now.keys()])) {
+        if (seen.has(`${table}:${k}`)) continue;
+        seen.add(`${table}:${k}`);
+        const b = was.get(k) ?? null;
+        const a = now.get(k) ?? null;
+        if (!same(b, a)) changes.push({ table, key: k, before: b, after: a });
+      }
+    });
+    if (!changes.length) return { result, undo: null };
+    const text = typeof label === 'function' ? label(result) : label;
+    const at = new Date();
+    const id = Number(db.prepare(
+      'INSERT INTO undo_log (at, business_date, role, staff_id, label, kind, changes) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(at.toISOString(), localDate(at), req.role, req.staff?.id ?? 0, text, kind, JSON.stringify(changes)).lastInsertRowid);
+    return { result, undo: { id, label: text } };
+  });
+}
+
+// Puts back what one undo_log entry changed. Throws a 409 if any of it has changed again since.
+function restore(changes) {
+  const current = (c) => db.prepare(`SELECT * FROM ${c.table} WHERE ${keyOf(c.table)} = ?`).get(c.key) ?? null;
+  const changedColumns = (c) => Object.keys(c.before).filter((col) => !same(c.before[col], c.after[col]));
+  const changedSince = () => httpError(409, "This was changed again since, so it can't be undone. Change it back by hand.");
+  for (const c of changes) {
+    const now = current(c);
+    if (c.before && c.after) {
+      if (!now || changedColumns(c).some((col) => !same(now[col], c.after[col]))) throw changedSince();
+    } else if (c.after) {
+      if (now && !same(now, c.after)) throw changedSince(); // created; if it's gone already there's nothing to do
+    } else if (now) {
+      throw changedSince(); // removed, and something new is there now
+    }
+  }
+  // Removed rows come back first, then edits are reversed, then new rows go (children before parents).
+  for (const c of changes.filter((c) => !c.after)) {
+    const cols = Object.keys(c.before);
+    db.prepare(`INSERT INTO ${c.table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((col) => c.before[col]));
+  }
+  for (const c of changes.filter((c) => c.before && c.after)) {
+    const cols = changedColumns(c);
+    db.prepare(`UPDATE ${c.table} SET ${cols.map((col) => `${col} = ?`).join(', ')} WHERE ${keyOf(c.table)} = ?`)
+      .run(...cols.map((col) => c.before[col]), c.key);
+  }
+  for (const c of changes.filter((c) => !c.before).reverse()) {
+    if (!current(c)) continue;
+    if (SOFT_DELETE.has(c.table)) {
+      db.prepare(`UPDATE ${c.table} SET active = 0 WHERE id = ?`).run(c.key);
+      continue;
+    }
+    for (const [child, column] of USED_BY[c.table] ?? []) {
+      if (db.prepare(`SELECT 1 FROM ${child} WHERE ${column} = ? LIMIT 1`).get(c.key)) {
+        throw httpError(409, "Something else was added to this since, so it can't be undone.");
+      }
+    }
+    db.prepare(`DELETE FROM ${c.table} WHERE ${keyOf(c.table)} = ?`).run(c.key);
+  }
+}
+
 // Everything that happened on one local day. Voided receipts are listed but not counted as sales.
 // With a station, only that till's receipts (the cashier and barista each see their own).
 function dayReport(date = localDate(), station = null) {
@@ -436,7 +677,8 @@ function dayReport(date = localDate(), station = null) {
               COALESCE(SUM(CASE WHEN status = 'paid' THEN tax_cents END), 0)                      AS tax_cents,
               COALESCE(SUM(status = 'voided'), 0)                                                 AS void_count,
               COALESCE(SUM(CASE WHEN status = 'voided' THEN total_cents END), 0)                  AS void_cents,
-              COALESCE(SUM(edit_count > 0), 0)                                                    AS edited_count
+              COALESCE(SUM(edit_count > 0), 0)                                                    AS edited_count,
+              COALESCE(SUM(CASE WHEN status = 'paid' THEN discount_cents END), 0)                 AS discount_cents
          FROM orders WHERE created_at >= ? AND created_at < ?${only}`
     )
     .get(...range);
@@ -800,7 +1042,14 @@ app.get('/api/menu', (req, res) => {
   const pending = db
     .prepare("SELECT id, name, category, price_cents FROM menu_items WHERE status = 'pending' ORDER BY id")
     .all();
-  res.json({ taxRate: TAX_RATE, receipt: stationOf(req, req.query.station) === 'barista' ? BARISTA_RECEIPT : RECEIPT, items, pending });
+  res.json({
+    taxRate: TAX_RATE,
+    receipt: stationOf(req, req.query.station) === 'barista' ? BARISTA_RECEIPT : RECEIPT,
+    items,
+    pending,
+    addons: activeAddons(),
+    discounts: activeDiscounts(),
+  });
 });
 
 // Checks a proposed or edited menu item. Returns an error message, or null if it's fine.
@@ -830,23 +1079,28 @@ app.post('/api/menu/requests', (req, res) => {
 
   const status = req.role === 'admin' ? 'approved' : 'pending';
   const now = new Date().toISOString();
-  const id = Number(
-    db
-      .prepare(
-        `INSERT INTO menu_items (name, category, price_cents, sends_to_kitchen, status, requested_by, requested_at, reviewed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(name.trim(), category.trim(), priceCents, sendsToKitchen === false ? 0 : 1, status, req.role, now,
-        status === 'approved' ? now : null)
-      .lastInsertRowid
-  );
-  const item = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(id);
-  logActivity(req, status === 'pending' ? 'menu.requested' : 'menu.added',
-    `${status === 'pending' ? 'Requested' : 'Added'} menu item ${item.name} (${item.category}) at ${money(item.price_cents)}`);
+  let id = 0;
+  const { result: item, undo } = undoable(req, `${status === 'pending' ? 'Requested' : 'Added'} menu item ${name.trim()}`,
+    () => [['menu_items', 'id = ?', id]], () => {
+      id = Number(
+        db
+          .prepare(
+            `INSERT INTO menu_items (name, category, price_cents, sends_to_kitchen, status, requested_by, requested_at, reviewed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(name.trim(), category.trim(), priceCents, sendsToKitchen === false ? 0 : 1, status, req.role, now,
+            status === 'approved' ? now : null)
+          .lastInsertRowid
+      );
+      const item = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(id);
+      logActivity(req, status === 'pending' ? 'menu.requested' : 'menu.added',
+        `${status === 'pending' ? 'Requested' : 'Added'} menu item ${item.name} (${item.category}) at ${money(item.price_cents)}`);
+      return item;
+    });
 
   if (status === 'pending') io.to('admin').emit('menu.requested', item);
   io.to(['pos', 'barista', 'admin']).emit('menu.updated');
-  res.status(201).json(item);
+  res.status(201).json({ ...item, undo });
 });
 
 // ---------- Inventory ----------
@@ -897,14 +1151,18 @@ app.post('/api/inventory/items', (req, res) => {
   if (!isQty(quantity)) return res.status(400).json({ error: 'Enter how much is in stock now' });
   if (!isQty(threshold)) return res.status(400).json({ error: 'Enter the level to reorder at' });
   const now = new Date().toISOString();
-  const id = Number(db.prepare(
-    `INSERT INTO inventory_items (name, unit, quantity, threshold, created_at, updated_at, updated_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(name.trim(), unit.trim(), roundQty(quantity), roundQty(threshold), now, now, req.staff?.name ?? ROLE_LABEL[req.role]).lastInsertRowid);
-  const item = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(id);
-  logStock(req, item, 'added', item.quantity);
+  let id = 0;
+  const { result: item, undo } = undoable(req, `Added stock item ${name.trim()}`, () => [['inventory_items', 'id = ?', id]], () => {
+    id = Number(db.prepare(
+      `INSERT INTO inventory_items (name, unit, quantity, threshold, created_at, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(name.trim(), unit.trim(), roundQty(quantity), roundQty(threshold), now, now, req.staff?.name ?? ROLE_LABEL[req.role]).lastInsertRowid);
+    const item = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(id);
+    logStock(req, item, 'added', item.quantity);
+    return item;
+  });
   announceStock(req, null, item);
-  res.status(201).json({ ...item, low: isLow(item) });
+  res.status(201).json({ ...item, low: isLow(item), undo });
 });
 
 // Staff update a stock level: a fresh count, a delivery received, or some used up or thrown away.
@@ -920,12 +1178,17 @@ app.post('/api/inventory/:id/stock', (req, res) => {
   }
 
   const quantity = roundQty(kind === 'count' ? amount : kind === 'received' ? item.quantity + amount : item.quantity - amount);
-  db.prepare('UPDATE inventory_items SET quantity = ?, updated_at = ?, updated_by = ? WHERE id = ?')
-    .run(quantity, new Date().toISOString(), req.staff?.name ?? ROLE_LABEL[req.role], item.id);
-  const updated = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(item.id);
-  logStock(req, updated, kind, quantity - item.quantity, note);
+  const verb = { count: 'Counted', received: 'Received', used: 'Used' }[kind];
+  const { result: updated, undo } = undoable(req, `${verb} ${item.name}: ${qtyText(item)} → ${qtyText(item, quantity)}`,
+    () => [['inventory_items', 'id = ?', item.id]], () => {
+      db.prepare('UPDATE inventory_items SET quantity = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+        .run(quantity, new Date().toISOString(), req.staff?.name ?? ROLE_LABEL[req.role], item.id);
+      const updated = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(item.id);
+      logStock(req, updated, kind, quantity - item.quantity, note);
+      return updated;
+    });
   announceStock(req, item, updated);
-  res.json({ ...updated, low: isLow(updated) });
+  res.json({ ...updated, low: isLow(updated), undo });
 });
 
 // Owner: everything in stock plus the latest changes.
@@ -945,24 +1208,29 @@ app.patch('/api/admin/inventory/:id', (req, res) => {
   const problem = inventoryProblem(edited, item.id);
   if (problem) return res.status(400).json({ error: problem });
   if (!isQty(edited.threshold)) return res.status(400).json({ error: 'Enter a valid reorder level' });
-  db.prepare('UPDATE inventory_items SET name = ?, unit = ?, threshold = ? WHERE id = ?')
-    .run(edited.name.trim(), edited.unit.trim(), roundQty(edited.threshold), item.id);
-  const updated = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(item.id);
-  if (updated.threshold !== item.threshold) {
-    logStock(req, updated, 'edited', 0, `Reorder level ${qtyText(item, item.threshold)} → ${qtyText(updated, updated.threshold)}`);
-  }
+  const { result: updated, undo } = undoable(req, `Changed ${item.name}`, () => [['inventory_items', 'id = ?', item.id]], () => {
+    db.prepare('UPDATE inventory_items SET name = ?, unit = ?, threshold = ? WHERE id = ?')
+      .run(edited.name.trim(), edited.unit.trim(), roundQty(edited.threshold), item.id);
+    const updated = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(item.id);
+    if (updated.threshold !== item.threshold) {
+      logStock(req, updated, 'edited', 0, `Reorder level ${qtyText(item, item.threshold)} → ${qtyText(updated, updated.threshold)}`);
+    }
+    return updated;
+  });
   announceStock(req, item, updated);
-  res.json({ ...updated, low: isLow(updated) });
+  res.json({ ...updated, low: isLow(updated), undo });
 });
 
 // Owner: stop tracking an item. Its history stays.
 app.delete('/api/admin/inventory/:id', (req, res) => {
   const item = db.prepare('SELECT * FROM inventory_items WHERE id = ? AND active = 1').get(Number(req.params.id));
   if (!item) return res.status(404).json({ error: 'Item not found' });
-  db.prepare('UPDATE inventory_items SET active = 0 WHERE id = ?').run(item.id);
-  logActivity(req, 'inventory.removed', `Stopped tracking ${item.name}`);
+  const { undo } = undoable(req, `Stopped tracking ${item.name}`, () => [['inventory_items', 'id = ?', item.id]], () => {
+    db.prepare('UPDATE inventory_items SET active = 0 WHERE id = ?').run(item.id);
+    logActivity(req, 'inventory.removed', `Stopped tracking ${item.name}`);
+  });
   io.to([...STOCK_KEEPERS, 'admin']).emit('inventory.updated', { ...item, active: 0 });
-  res.json({ ok: true });
+  res.json({ ok: true, undo });
 });
 
 // Cashier or barista: mark an item unavailable (sold out, machine down…) or available again.
@@ -973,17 +1241,218 @@ app.post('/api/menu/:id/availability', (req, res) => {
   const { available } = req.body ?? {};
   if (typeof available !== 'boolean') return res.status(400).json({ error: 'available must be true or false' });
   if (available === (item.unavailable_since === null)) return res.json({ id: item.id, available });
-  db.prepare('UPDATE menu_items SET unavailable_since = ? WHERE id = ?').run(available ? null : new Date().toISOString(), item.id);
-  logActivity(req, available ? 'menu.available' : 'menu.unavailable', `Marked ${item.name} ${available ? 'available again' : 'unavailable'}`);
+  const text = `Marked ${item.name} ${available ? 'available again' : 'unavailable'}`;
+  const { undo } = undoable(req, text, () => [['menu_items', 'id = ?', item.id]], () => {
+    db.prepare('UPDATE menu_items SET unavailable_since = ? WHERE id = ?').run(available ? null : new Date().toISOString(), item.id);
+    logActivity(req, available ? 'menu.available' : 'menu.unavailable', text);
+  });
   io.to(['pos', 'barista', 'admin']).emit('menu.updated');
-  res.json({ id: item.id, available });
+  res.json({ id: item.id, available, undo });
+});
+
+// ---------- Add-ons and discounts ----------
+
+const findAddon = db.prepare('SELECT * FROM addons WHERE id = ?');
+const findDiscount = db.prepare('SELECT * FROM discounts WHERE id = ?');
+const activeAddons = () => db.prepare('SELECT * FROM addons WHERE active = 1 ORDER BY name').all()
+  .map((a) => ({ ...a, categories: JSON.parse(a.categories) }));
+const activeDiscounts = () => db.prepare('SELECT * FROM discounts WHERE active = 1 ORDER BY name').all();
+const offeredFor = (addon, category) => {
+  const categories = JSON.parse(addon.categories);
+  return categories.length === 0 || categories.includes(category);
+};
+
+// The add-ons and note on one line from the till, priced from the database. `strict` (edits) also checks the
+// add-on is still offered for that item; a new sale may have been saved offline before the owner changed it.
+function readExtras(raw, menuItem, { strict = false } = {}) {
+  const ids = raw?.addons ?? [];
+  if (!Array.isArray(ids) || ids.length > 12) throw httpError(400, `Too many add-ons on ${menuItem.name}`);
+  const addons = ids.map((id) => {
+    const addon = findAddon.get(Number(id));
+    if (!addon || (strict && (!addon.active || !offeredFor(addon, menuItem.category)))) {
+      throw httpError(400, `That add-on isn't offered for ${menuItem.name} any more`);
+    }
+    return { id: addon.id, name: addon.name, price_cents: addon.price_cents };
+  }).sort((a, b) => a.id - b.id);
+  const unit = menuItem.price_cents + addons.reduce((n, a) => n + a.price_cents, 0);
+  return { addons, note: cleanText(raw?.note, 80), unit };
+}
+
+// The discount the till chose: { id, ref, holder }, or null for none. Discounts set up to need an ID
+// (Senior Citizen, PWD) need the ID number and the name on it.
+function readDiscount(raw) {
+  if (raw == null) return null;
+  const d = findDiscount.get(Number(raw.id));
+  if (!d) throw httpError(400, 'That discount is no longer offered');
+  const ref = cleanText(raw.ref, 40);
+  const holder = cleanText(raw.holder, 60);
+  if (d.needs_id && (!ref || !holder)) throw httpError(400, `${d.name} needs the ID number and the name on the ID`);
+  return { id: d.id, name: d.name, percent: d.percent, ref, holder };
+}
+
+// The discount comes off before tax. The tills work it out the same way.
+function totalsOf(subtotal, percent = 0) {
+  const discount = Math.round((subtotal * (percent ?? 0)) / 100);
+  const tax = Math.round((subtotal - discount) * TAX_RATE);
+  return { subtotal, discount, tax, total: subtotal - discount + tax };
+}
+
+// ---------- Floor plan and tables ----------
+
+const FLOOR = { w: 1000, h: 640 };
+const findFloorTable = db.prepare("SELECT * FROM floor_tables WHERE id = ? AND kind = 'table' AND active = 1");
+const findOpenParty = db.prepare('SELECT * FROM seatings WHERE id = ? AND left_at IS NULL');
+const openSeating = (tableId) =>
+  db.prepare('SELECT * FROM seatings WHERE table_id = ? AND left_at IS NULL ORDER BY id DESC LIMIT 1').get(tableId) ?? null;
+
+// What the tables screen shows: the floor, and each party still seated with their orders.
+function floorState() {
+  const tables = db.prepare('SELECT * FROM floor_tables WHERE active = 1 ORDER BY id').all();
+  const parties = db.prepare('SELECT * FROM seatings WHERE left_at IS NULL ORDER BY id').all();
+  const ids = parties.map((p) => p.id);
+  const orders = ids.length
+    ? attachItems(db.prepare(`SELECT * FROM orders WHERE seating_id IN (${ids.map(() => '?').join(',')}) ORDER BY created_at, id`).all(...ids))
+    : [];
+  for (const p of parties) {
+    p.orders = orders.filter((o) => o.seating_id === p.id);
+    p.spent_cents = p.orders.filter((o) => o.status === 'paid').reduce((n, o) => n + o.total_cents, 0);
+  }
+  return { floor: FLOOR, tables, parties, now: new Date().toISOString() };
+}
+const announceFloor = () => io.to([...SELLERS, 'admin', 'kitchen']).emit('floor.updated');
+
+// How many are at a table, whether they're VIPs or regulars, and when they sat down.
+function readParty(raw, table, fallbackArrival) {
+  const guests = raw?.guests == null ? table.seats : Number(raw.guests);
+  if (!Number.isInteger(guests) || guests < 1 || guests > 40) throw httpError(400, 'Enter how many guests (1–40)');
+  const arrived = typeof raw?.arrivedAt === 'string' ? Date.parse(raw.arrivedAt) : NaN;
+  const arrivedAt = Number.isFinite(arrived) && arrived <= Date.now() + 60_000 && arrived > Date.now() - 86_400_000
+    ? new Date(arrived).toISOString()
+    : fallbackArrival;
+  return { guests, vip: raw?.vip ? 1 : 0, repeat: raw?.repeat ? 1 : 0, label: cleanText(raw?.label, 40), arrivedAt };
+}
+
+// Where the till wants an order served: { tableId, mode, guests, vip, repeat, label, arrivedAt }.
+// mode 'join' (the default) adds it to the party already at the table; 'new' means that party has left.
+function planSeat(choice, arrivedAt) {
+  const table = findFloorTable.get(Number(choice?.tableId));
+  if (!table) throw httpError(400, 'That table is no longer on the floor plan');
+  return { table, open: openSeating(table.id), mode: choice.mode === 'new' ? 'new' : 'join', party: readParty(choice, table, arrivedAt) };
+}
+
+// Seats the party, or finds the one already there. Returns its seating id.
+function applySeat(req, plan) {
+  if (plan.open && plan.mode === 'join') return plan.open.id;
+  if (plan.open) db.prepare('UPDATE seatings SET left_at = ? WHERE id = ?').run(new Date().toISOString(), plan.open.id);
+  const { guests, vip, repeat, label, arrivedAt } = plan.party;
+  return Number(db.prepare(
+    'INSERT INTO seatings (table_id, guests, vip, repeat_customer, label, arrived_at, seated_by) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(plan.table.id, guests, vip, repeat, label, arrivedAt, req.staff?.name ?? ROLE_LABEL[req.role]).lastInsertRowid);
+}
+
+const partyText = (p) => `${p.guests} guest${p.guests === 1 ? '' : 's'}${p.vip ? ' (VIP)' : ''}`;
+
+// "How was everything?" A 1–5 rating, a comment, or both. Null if neither was given.
+function readFeedback(raw) {
+  const rating = raw?.rating == null || raw.rating === '' ? null : Number(raw.rating);
+  if (rating !== null && !(Number.isInteger(rating) && rating >= 1 && rating <= 5)) throw httpError(400, 'Rating must be 1 to 5 stars');
+  const comment = cleanText(raw?.comment, 500);
+  return rating || comment ? { rating, comment } : null;
+}
+
+function saveFeedback(req, { rating, comment, seatingId = null, orderId = null }) {
+  const now = new Date();
+  return Number(db.prepare(
+    `INSERT INTO feedback (at, business_date, seating_id, order_id, rating, comment, actor, actor_name)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(now.toISOString(), localDate(now), seatingId, orderId, rating, comment, req.role, req.staff?.name ?? null).lastInsertRowid);
+}
+
+app.use('/api/floor', requireRole(...SELLERS));
+app.use('/api/seatings', requireRole(...SELLERS));
+app.use('/api/feedback', requireRole(...SELLERS));
+
+app.get('/api/floor', (req, res) => res.json(floorState()));
+
+// Seat guests at a free table before they order.
+app.post('/api/seatings', (req, res) => {
+  const table = findFloorTable.get(Number(req.body?.tableId));
+  if (!table) return res.status(404).json({ error: 'That table is no longer on the floor plan' });
+  if (openSeating(table.id)) return res.status(409).json({ error: `${table.name} is taken. Mark those guests as left first.` });
+  const party = readParty(req.body, table, new Date().toISOString());
+  let id = 0;
+  const { undo } = undoable(req, `Seated ${partyText(party)} at ${table.name}`, () => [['seatings', 'id = ?', id]], () => {
+    id = applySeat(req, { table, open: null, mode: 'new', party });
+  });
+  announceFloor();
+  res.status(201).json({ id, undo });
+});
+
+// Change the party (guests, VIP / repeat customer, name, arrival time) or move them to a free table.
+app.patch('/api/seatings/:id', (req, res) => {
+  const party = findOpenParty.get(Number(req.params.id));
+  if (!party) return res.status(404).json({ error: 'These guests have already left' });
+  const from = db.prepare('SELECT * FROM floor_tables WHERE id = ?').get(party.table_id);
+  let to = from;
+  if (req.body?.tableId != null && Number(req.body.tableId) !== party.table_id) {
+    to = findFloorTable.get(Number(req.body.tableId));
+    if (!to) return res.status(400).json({ error: 'That table is no longer on the floor plan' });
+    if (openSeating(to.id)) return res.status(409).json({ error: `${to.name} is taken` });
+  }
+  const next = readParty({
+    guests: party.guests, vip: party.vip, repeat: party.repeat_customer, label: party.label, arrivedAt: party.arrived_at, ...req.body,
+  }, to, party.arrived_at);
+  const text = to.id !== from.id ? `Moved the guests at ${from.name} to ${to.name}` : `Changed the party at ${from.name}`;
+  const { undo } = undoable(req, text, () => [['seatings', 'id = ?', party.id]], () => {
+    db.prepare('UPDATE seatings SET table_id = ?, guests = ?, vip = ?, repeat_customer = ?, label = ?, arrived_at = ? WHERE id = ?')
+      .run(to.id, next.guests, next.vip, next.repeat, next.label, next.arrivedAt, party.id);
+  });
+  announceFloor();
+  res.json({ ok: true, undo });
+});
+
+// The guests have left (they paid when they ordered). Records the exit time and, if given, how their visit was.
+app.post('/api/seatings/:id/leave', (req, res) => {
+  const party = findOpenParty.get(Number(req.params.id));
+  if (!party) return res.status(404).json({ error: 'Already marked as left' });
+  const table = db.prepare('SELECT * FROM floor_tables WHERE id = ?').get(party.table_id);
+  const feedback = readFeedback(req.body);
+  let feedbackId = 0;
+  const { undo } = undoable(req, `${table.name}: guests left`,
+    () => [['seatings', 'id = ?', party.id], ['feedback', 'id = ?', feedbackId]], () => {
+      db.prepare('UPDATE seatings SET left_at = ? WHERE id = ?').run(new Date().toISOString(), party.id);
+      if (feedback) feedbackId = saveFeedback(req, { ...feedback, seatingId: party.id });
+    });
+  announceFloor();
+  if (feedback) io.to('admin').emit('feedback.updated');
+  res.json({ ok: true, undo });
+});
+
+// A customer's comment on a receipt (take-out, or a table that already left).
+app.post('/api/feedback', (req, res) => {
+  const feedback = readFeedback(req.body);
+  if (!feedback) return res.status(400).json({ error: 'Add a rating or a comment' });
+  const order = req.body?.orderId ? db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(req.body.orderId)) : null;
+  if (req.body?.orderId && !order) return res.status(404).json({ error: 'Receipt not found' });
+  let id = 0;
+  const { undo } = undoable(req, `Customer comment${order ? ` on #${receiptLabel(order)}` : ''}`, () => [['feedback', 'id = ?', id]], () => {
+    id = saveFeedback(req, { ...feedback, orderId: order?.id ?? null, seatingId: order?.seating_id ?? null });
+  });
+  io.to('admin').emit('feedback.updated');
+  res.status(201).json({ id, undo });
 });
 
 // ---------- Sales ----------
 
 const findSellable = db.prepare("SELECT * FROM menu_items WHERE id = ? AND active = 1 AND status = 'approved'");
+const insertOrderItem = () => db.prepare(
+  `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, addons, note, ready_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+);
+const SELLER_ROOMS = ['kitchen', 'admin', 'pos', 'barista'];
 
-// POS or barista bar -> server: ring up a cash sale.
+// POS or barista bar -> server: ring up a cash sale. Each line is { menuItemId, qty, addons: [add-on ids], note }.
+// Optional: discount { id, ref, holder } and table { tableId, mode, guests, vip, repeat, label } for dine-in.
 app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const { clientId, items, createdAt, cashTenderedCents } = req.body ?? {};
   const station = stationOf(req, req.body?.station);
@@ -1001,22 +1470,21 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   // Prices come from the database, never from the client.
   const lines = [];
   const rungUpAt = saleTime(createdAt);
-  for (const { menuItemId, qty } of items) {
-    const menuItem = findSellable.get(Number(menuItemId));
-    if (!menuItem) return res.status(400).json({ error: `Item ${menuItemId} is not on the menu` });
+  for (const raw of items) {
+    const menuItem = findSellable.get(Number(raw?.menuItemId));
+    if (!menuItem) return res.status(400).json({ error: `Item ${raw?.menuItemId} is not on the menu` });
     // A sale saved offline before the item ran out still goes through.
     if (menuItem.unavailable_since && rungUpAt >= menuItem.unavailable_since) {
       return res.status(400).json({ error: `${menuItem.name} is marked unavailable` });
     }
-    if (!Number.isInteger(qty) || qty < 1 || qty > 99) {
+    if (!Number.isInteger(raw.qty) || raw.qty < 1 || raw.qty > 99) {
       return res.status(400).json({ error: `Invalid quantity for ${menuItem.name}` });
     }
-    lines.push({ menuItem, qty });
+    lines.push({ menuItem, qty: raw.qty, ...readExtras(raw, menuItem) });
   }
 
-  const subtotal = lines.reduce((sum, l) => sum + l.menuItem.price_cents * l.qty, 0);
-  const tax = Math.round(subtotal * TAX_RATE);
-  const total = subtotal + tax;
+  const discount = readDiscount(req.body?.discount);
+  const { subtotal, discount: discountCents, tax, total } = totalsOf(lines.reduce((sum, l) => sum + l.unit * l.qty, 0), discount?.percent);
   let tendered = null;
   if (cashTenderedCents !== undefined && cashTenderedCents !== null) {
     if (!Number.isInteger(cashTenderedCents) || cashTenderedCents < 0) {
@@ -1026,41 +1494,49 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
     tendered = cashTenderedCents;
   }
   const kitchenStatus = lines.some((l) => l.menuItem.sends_to_kitchen) ? 'new' : 'none';
-
-  let orderId;
-  db.exec('BEGIN');
-  try {
-    // Cashier receipts run 1001, 1002…; the barista bar has its own series, printed B-0001, B-0002…
-    const { next } = db
-      .prepare('SELECT COALESCE(MAX(receipt_no), ?) + 1 AS next FROM orders WHERE station = ?')
-      .get(station === 'barista' ? 0 : 1000, station);
-    orderId = Number(
-      db
-        .prepare(
-          `INSERT INTO orders (client_id, station, receipt_no, created_at, payment_method, subtotal_cents, tax_cents,
-             total_cents, kitchen_status, cash_tendered_cents, change_cents, staff_id, staff_name)
-           VALUES (?, ?, ?, ?, 'cash', ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(clientId, station, next, rungUpAt, subtotal, tax, total, kitchenStatus, tendered,
-          tendered === null ? null : tendered - total, req.staff?.id ?? null, req.staff?.name ?? null)
-        .lastInsertRowid
-    );
-    const insertItem = db.prepare(
-      `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    );
-    for (const { menuItem, qty } of lines) {
-      insertItem.run(orderId, menuItem.id, menuItem.name, menuItem.price_cents, qty, menuItem.sends_to_kitchen);
+  // Dine-in. If the table was removed from the floor plan while this sale waited offline, it's rung up as take-out.
+  let seat = null;
+  if (req.body?.table) {
+    try {
+      seat = planSeat(req.body.table, rungUpAt);
+    } catch (err) {
+      if (err.status !== 400) throw err;
     }
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
   }
 
-  const order = loadOrder(orderId);
-  io.to(['kitchen', 'admin', 'pos', 'barista']).emit('order.created', order);
-  res.status(201).json(order);
+  let orderId = 0;
+  let newParty = 0;
+  const { result: order, undo } = undoable(req, (o) => `Sale #${o.receipt_label} (${money(o.total_cents)})`,
+    () => [['orders', 'id = ?', orderId], ['seatings', 'id IN (?, ?)', seat?.open?.id ?? 0, newParty]], () => {
+      const seatingId = seat ? applySeat(req, seat) : null;
+      if (seat && seatingId !== seat.open?.id) newParty = seatingId;
+      // Cashier receipts run 1001, 1002…; the barista bar has its own series, printed B-0001, B-0002…
+      const { next } = db
+        .prepare('SELECT COALESCE(MAX(receipt_no), ?) + 1 AS next FROM orders WHERE station = ?')
+        .get(station === 'barista' ? 0 : 1000, station);
+      orderId = Number(
+        db
+          .prepare(
+            `INSERT INTO orders (client_id, station, receipt_no, created_at, payment_method, subtotal_cents, tax_cents,
+               total_cents, kitchen_status, cash_tendered_cents, change_cents, staff_id, staff_name, seating_id,
+               discount_id, discount_name, discount_percent, discount_cents, discount_ref, discount_holder)
+             VALUES (?, ?, ?, ?, 'cash', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(clientId, station, next, rungUpAt, subtotal, tax, total, kitchenStatus, tendered,
+            tendered === null ? null : tendered - total, req.staff?.id ?? null, req.staff?.name ?? null, seatingId,
+            discount?.id ?? null, discount?.name ?? null, discount?.percent ?? null, discountCents, discount?.ref ?? null, discount?.holder ?? null)
+          .lastInsertRowid
+      );
+      const insertItem = insertOrderItem();
+      for (const l of lines) {
+        insertItem.run(orderId, l.menuItem.id, l.menuItem.name, l.unit, l.qty, l.menuItem.sends_to_kitchen, JSON.stringify(l.addons), l.note, null);
+      }
+      return loadOrder(orderId);
+    }, 'sale');
+
+  io.to(SELLER_ROOMS).emit('order.created', order);
+  if (seat) announceFloor();
+  res.status(201).json({ ...order, undo });
 });
 
 // Cashiers and baristas may change or void today's receipts from their own till; the owner may change any.
@@ -1077,8 +1553,14 @@ function changeProblem(order, req) {
   return null;
 }
 
-// POS -> server: the customer changed their mind. Replaces the receipt's items.
-// Items already on the receipt keep the price they were sold at; new items use today's price.
+// "Café Latte (Extra shot, Oat milk)" for the activity log.
+const describeLine = (l) => (l.addons.length ? `${l.name} (${l.addons.map((a) => a.name).join(', ')})` : l.name);
+const sameAddons = (addons, ids) => ids === undefined || same(addons.map((a) => a.id), [...ids].map(Number).sort((a, b) => a - b));
+
+// POS -> server: the customer changed their mind. Replaces the receipt's lines.
+// Each line is { id (the receipt line it was, if any), menuItemId, qty, addons, note }. Lines already on the receipt
+// keep the price they were sold at; new lines, and lines whose add-ons changed, use today's prices.
+// discount: { id, ref, holder } to set one, null to remove it, left out to keep the receipt's discount.
 app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
   const order = loadOrder(Number(req.params.id));
   const problem = changeProblem(order, req);
@@ -1089,83 +1571,96 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
     return res.status(400).json({ error: 'A receipt needs at least one item. Use Void to cancel the whole receipt.' });
   }
 
-  const before = new Map(); // menu item id -> { name, unit_price_cents, sends_to_kitchen, qty }
-  for (const i of order.items) {
-    const prev = before.get(i.menu_item_id);
-    before.set(i.menu_item_id, { ...i, qty: (prev?.qty ?? 0) + i.qty });
-  }
-
-  const wanted = new Map();
-  for (const { menuItemId, qty } of items) {
-    const id = Number(menuItemId);
-    if (!Number.isInteger(qty) || qty < 1) return res.status(400).json({ error: 'Invalid quantity' });
-    wanted.set(id, (wanted.get(id) ?? 0) + qty);
-  }
-
+  const before = new Map(order.items.map((i) => [i.id, i]));
   const lines = [];
-  for (const [id, qty] of wanted) {
-    if (qty > 99) return res.status(400).json({ error: 'Invalid quantity' });
-    const prev = before.get(id);
-    if (prev) {
-      lines.push({ menu_item_id: id, name: prev.name, unit_price_cents: prev.unit_price_cents, sends_to_kitchen: prev.sends_to_kitchen, qty });
+  for (const raw of items) {
+    if (!Number.isInteger(raw?.qty) || raw.qty < 1 || raw.qty > 99) return res.status(400).json({ error: 'Invalid quantity' });
+    const prev = before.get(Number(raw.id));
+    if (prev && sameAddons(prev.addons, raw.addons) && !lines.some((l) => l.id === prev.id)) {
+      lines.push({ ...prev, qty: raw.qty, note: cleanText(raw.note, 80) });
       continue;
     }
-    const menuItem = findSellable.get(id);
-    if (!menuItem) return res.status(400).json({ error: `Item ${id} is not on the menu` });
-    if (menuItem.unavailable_since) return res.status(400).json({ error: `${menuItem.name} is marked unavailable` });
-    lines.push({ menu_item_id: id, name: menuItem.name, unit_price_cents: menuItem.price_cents, sends_to_kitchen: menuItem.sends_to_kitchen, qty });
+    const menuItem = findSellable.get(Number(raw.menuItemId));
+    if (!menuItem) return res.status(400).json({ error: `Item ${raw.menuItemId} is not on the menu` });
+    if (menuItem.unavailable_since && !order.items.some((i) => i.menu_item_id === menuItem.id)) {
+      return res.status(400).json({ error: `${menuItem.name} is marked unavailable` });
+    }
+    const { addons, note, unit } = readExtras(raw, menuItem, { strict: true });
+    lines.push({ id: null, menu_item_id: menuItem.id, name: menuItem.name, unit_price_cents: unit, addons, note,
+      sends_to_kitchen: menuItem.sends_to_kitchen, qty: raw.qty, ready_at: null });
   }
 
+  const discount = req.body.discount === undefined
+    ? (order.discount_name ? { id: order.discount_id, name: order.discount_name, percent: order.discount_percent, ref: order.discount_ref, holder: order.discount_holder } : null)
+    : readDiscount(req.body.discount);
+
   // "+1 Fries, −1 Iced Tea" for the activity log.
+  const tally = (ls) => ls.reduce((m, l) => m.set(describeLine(l), (m.get(describeLine(l)) ?? 0) + l.qty), new Map());
+  const was = tally(order.items);
+  const now = tally(lines);
   const changes = [];
-  for (const id of new Set([...before.keys(), ...wanted.keys()])) {
-    const diff = (wanted.get(id) ?? 0) - (before.get(id)?.qty ?? 0);
-    const name = before.get(id)?.name ?? lines.find((l) => l.menu_item_id === id).name;
+  for (const name of new Set([...was.keys(), ...now.keys()])) {
+    const diff = (now.get(name) ?? 0) - (was.get(name) ?? 0);
     if (diff) changes.push(`${diff > 0 ? '+' : '−'}${Math.abs(diff)} ${name}`);
+  }
+  for (const l of lines) {
+    if (l.id && (before.get(l.id).note ?? null) !== l.note) changes.push(l.note ? `note on ${l.name}: "${l.note}"` : `note removed from ${l.name}`);
+  }
+  if ((discount?.name ?? null) !== order.discount_name || (discount && (discount.ref !== order.discount_ref || discount.holder !== order.discount_holder))) {
+    changes.push(discount ? `discount ${discount.name}` : `removed the ${order.discount_name} discount`);
   }
   if (changes.length === 0) return res.status(400).json({ error: 'Nothing was changed' });
 
-  const subtotal = lines.reduce((sum, l) => sum + l.unit_price_cents * l.qty, 0);
-  const tax = Math.round(subtotal * TAX_RATE);
-  const total = subtotal + tax;
+  const { subtotal, discount: discountCents, tax, total } = totalsOf(lines.reduce((sum, l) => sum + l.unit_price_cents * l.qty, 0), discount?.percent);
 
-  // Keep the kitchen in step: new kitchen items reopen a finished ticket,
+  // Keep the kitchen in step: more to cook reopens a finished ticket (and that line),
   // and a ticket with no kitchen items left disappears.
+  const more = (l) => l.sends_to_kitchen && (l.id === null || l.qty > before.get(l.id).qty);
   const hasKitchenItems = lines.some((l) => l.sends_to_kitchen);
-  const moreForKitchen = lines.some((l) => l.sends_to_kitchen && l.qty > (before.get(l.menu_item_id)?.qty ?? 0));
+  const moreForKitchen = lines.some(more);
   let kitchenStatus = order.kitchen_status;
   if (!hasKitchenItems && ['new', 'preparing', 'none'].includes(kitchenStatus)) kitchenStatus = 'none';
   else if (hasKitchenItems && kitchenStatus === 'none') kitchenStatus = 'new';
   else if (moreForKitchen && kitchenStatus === 'ready') kitchenStatus = 'new';
   const reopened = kitchenStatus === 'new' && order.kitchen_status !== 'new';
 
-  db.exec('BEGIN');
-  try {
-    db.prepare('DELETE FROM order_items WHERE order_id = ?').run(order.id);
-    const insertItem = db.prepare(
-      `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    );
-    for (const l of lines) insertItem.run(order.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen);
-    db.prepare(
-      `UPDATE orders SET subtotal_cents = ?, tax_cents = ?, total_cents = ?, kitchen_status = ?,
-         kitchen_started_at = CASE WHEN ? THEN NULL ELSE kitchen_started_at END,
-         kitchen_ready_at   = CASE WHEN ? THEN NULL ELSE kitchen_ready_at END,
-         edited_at = ?, edit_count = edit_count + 1
-       WHERE id = ?`
-    ).run(subtotal, tax, total, kitchenStatus, reopened ? 1 : 0, reopened ? 1 : 0, new Date().toISOString(), order.id);
-    logActivity(req, 'order.edited',
-      `Edited receipt #${order.receipt_label}: ${changes.join(', ')} (${money(order.total_cents)} → ${money(total)})`, order.id);
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  const { result: updated, undo } = undoable(req, `Edited receipt #${order.receipt_label}`,
+    () => [['orders', 'id = ?', order.id], ['order_items', 'order_id = ?', order.id]], () => {
+      const keep = new Set(lines.filter((l) => l.id).map((l) => l.id));
+      for (const i of order.items) if (!keep.has(i.id)) db.prepare('DELETE FROM order_items WHERE id = ?').run(i.id);
+      const insertItem = insertOrderItem();
+      for (const l of lines) {
+        const readyAt = more(l) ? null : l.ready_at;
+        if (l.id) db.prepare('UPDATE order_items SET qty = ?, note = ?, ready_at = ? WHERE id = ?').run(l.qty, l.note, readyAt, l.id);
+        else insertItem.run(order.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, JSON.stringify(l.addons), l.note, null);
+      }
+      db.prepare(
+        `UPDATE orders SET subtotal_cents = ?, tax_cents = ?, total_cents = ?, kitchen_status = ?,
+           kitchen_started_at = CASE WHEN ? THEN NULL ELSE kitchen_started_at END,
+           kitchen_ready_at   = CASE WHEN ? THEN NULL ELSE kitchen_ready_at END,
+           discount_id = ?, discount_name = ?, discount_percent = ?, discount_cents = ?, discount_ref = ?, discount_holder = ?,
+           edited_at = ?, edit_count = edit_count + 1
+         WHERE id = ?`
+      ).run(subtotal, tax, total, kitchenStatus, reopened ? 1 : 0, reopened ? 1 : 0,
+        discount?.id ?? null, discount?.name ?? null, discount?.percent ?? null, discountCents, discount?.ref ?? null, discount?.holder ?? null,
+        new Date().toISOString(), order.id);
+      logActivity(req, 'order.edited',
+        `Edited receipt #${order.receipt_label}: ${changes.join(', ')} (${money(order.total_cents)} → ${money(total)})`, order.id);
+      return loadOrder(order.id);
+    });
 
-  const updated = loadOrder(order.id);
-  io.to(['kitchen', 'admin', 'pos', 'barista']).emit('order.updated', updated);
-  res.json({ order: updated, differenceCents: total - order.total_cents });
+  io.to(SELLER_ROOMS).emit('order.updated', updated);
+  if (updated.seating_id) announceFloor();
+  res.json({ order: updated, differenceCents: total - order.total_cents, undo });
 });
+
+function voidOrder(req, order, reason) {
+  const kitchenStatus = ['new', 'preparing'].includes(order.kitchen_status) ? 'cancelled' : order.kitchen_status;
+  db.prepare(
+    `UPDATE orders SET status = 'voided', void_reason = ?, voided_at = ?, voided_by = ?, kitchen_status = ? WHERE id = ?`
+  ).run(reason, new Date().toISOString(), req.role, kitchenStatus, order.id);
+  logActivity(req, 'order.voided', `Voided receipt #${order.receipt_label} (${money(order.total_cents)}): ${reason}`, order.id);
+}
 
 // POS -> server: cancel a whole receipt. It stays on record, marked voided, and no longer counts as a sale.
 app.post('/api/orders/:id/void', requireRole(...SELLERS), (req, res) => {
@@ -1176,15 +1671,34 @@ app.post('/api/orders/:id/void', requireRole(...SELLERS), (req, res) => {
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
   if (!reason || reason.length > 200) return res.status(400).json({ error: 'Give a reason for voiding (up to 200 characters)' });
 
-  const kitchenStatus = ['new', 'preparing'].includes(order.kitchen_status) ? 'cancelled' : order.kitchen_status;
-  db.prepare(
-    `UPDATE orders SET status = 'voided', void_reason = ?, voided_at = ?, voided_by = ?, kitchen_status = ? WHERE id = ?`
-  ).run(reason, new Date().toISOString(), req.role, kitchenStatus, order.id);
-  logActivity(req, 'order.voided', `Voided receipt #${order.receipt_label} (${money(order.total_cents)}): ${reason}`, order.id);
+  const { result: updated, undo } = undoable(req, `Voided receipt #${order.receipt_label}`, () => [['orders', 'id = ?', order.id]], () => {
+    voidOrder(req, order, reason);
+    return loadOrder(order.id);
+  });
+  io.to(SELLER_ROOMS).emit('order.updated', updated);
+  if (updated.seating_id) announceFloor();
+  res.json({ ...updated, undo });
+});
 
-  const updated = loadOrder(order.id);
-  io.to(['kitchen', 'admin', 'pos', 'barista']).emit('order.updated', updated);
-  res.json(updated);
+// POS -> server: put a paid order at a table after the sale, move it, or make it take-out (tableId null).
+app.post('/api/orders/:id/seat', requireRole(...SELLERS), (req, res) => {
+  const order = loadOrder(Number(req.params.id));
+  const problem = changeProblem(order, req);
+  if (problem) return res.status(problem[0]).json({ error: problem[1] });
+  const plan = req.body?.tableId == null ? null : planSeat(req.body, order.created_at);
+  if (plan ? plan.mode === 'join' && plan.open?.id === order.seating_id : !order.seating_id) return res.json({ order, undo: null });
+
+  let newParty = 0;
+  const { result: updated, undo } = undoable(req, `Receipt #${order.receipt_label} → ${plan ? plan.table.name : 'take-out'}`,
+    () => [['orders', 'id = ?', order.id], ['seatings', 'id IN (?, ?)', plan?.open?.id ?? 0, newParty]], () => {
+      const seatingId = plan ? applySeat(req, plan) : null;
+      if (plan && seatingId !== plan.open?.id) newParty = seatingId;
+      db.prepare('UPDATE orders SET seating_id = ? WHERE id = ?').run(seatingId, order.id);
+      return loadOrder(order.id);
+    });
+  io.to(SELLER_ROOMS).emit('order.updated', updated);
+  announceFloor();
+  res.json({ order: updated, undo });
 });
 
 // ---------- Cashier and barista: today only, their own till ----------
@@ -1193,34 +1707,77 @@ app.get('/api/pos/today', (req, res) => res.json(dayReport(localDate(), stationO
 
 // ---------- Kitchen ----------
 
-// Kitchen display: every ticket not yet marked ready.
+// Kitchen display: every ticket not yet marked ready, first come first served. Sales saved offline keep the
+// time they were rung up, so they take their place in the queue.
 app.get('/api/kitchen/tickets', (req, res) => {
   const open = db
-    .prepare("SELECT * FROM orders WHERE kitchen_status IN ('new', 'preparing') AND status = 'paid' ORDER BY id")
+    .prepare("SELECT * FROM orders WHERE kitchen_status IN ('new', 'preparing') AND status = 'paid' ORDER BY created_at, id")
     .all();
   res.json(attachItems(open));
 });
 
-// Kitchen -> server: move a ticket along (new -> preparing -> ready).
+// Ticket changes go to the tills too, so the cashier sees when an order is ready to serve.
+function announceTicket(order) {
+  io.to(SELLER_ROOMS).emit('ticket.updated', order);
+  if (order.seating_id) announceFloor();
+}
+
+// Kitchen -> server: move a ticket along (new -> preparing -> ready). Ready marks every line ready.
 app.patch('/api/orders/:id/kitchen', requireRole('kitchen'), (req, res) => {
   const { status } = req.body ?? {};
-  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(req.params.id));
+  const order = loadOrder(Number(req.params.id));
   if (!order) return res.status(404).json({ error: 'Order not found' });
 
   const now = new Date().toISOString();
+  let apply;
   if (status === 'preparing' && order.kitchen_status === 'new') {
-    db.prepare("UPDATE orders SET kitchen_status = 'preparing', kitchen_started_at = ? WHERE id = ?").run(now, order.id);
+    apply = () => db.prepare("UPDATE orders SET kitchen_status = 'preparing', kitchen_started_at = ? WHERE id = ?").run(now, order.id);
   } else if (status === 'ready' && ['new', 'preparing'].includes(order.kitchen_status)) {
-    db.prepare(
-      "UPDATE orders SET kitchen_status = 'ready', kitchen_started_at = COALESCE(kitchen_started_at, ?), kitchen_ready_at = ? WHERE id = ?"
-    ).run(now, now, order.id);
+    apply = () => {
+      db.prepare(
+        "UPDATE orders SET kitchen_status = 'ready', kitchen_started_at = COALESCE(kitchen_started_at, ?), kitchen_ready_at = ? WHERE id = ?"
+      ).run(now, now, order.id);
+      db.prepare('UPDATE order_items SET ready_at = ? WHERE order_id = ? AND sends_to_kitchen = 1 AND ready_at IS NULL').run(now, order.id);
+    };
   } else {
     return res.status(409).json({ error: `Cannot move ticket from ${order.kitchen_status} to ${status}` });
   }
 
-  const updated = loadOrder(order.id);
-  io.to(['kitchen', 'admin']).emit('ticket.updated', updated);
-  res.json(updated);
+  const { result: updated, undo } = undoable(req, `#${order.receipt_label} ${status === 'ready' ? 'marked ready' : 'started'}`,
+    () => [['orders', 'id = ?', order.id], ['order_items', 'order_id = ?', order.id]], () => {
+      apply();
+      return loadOrder(order.id);
+    });
+  announceTicket(updated);
+  res.json({ ...updated, undo });
+});
+
+// Kitchen -> server: one line of a ticket is ready (or not after all). When the last line is ready, so is the ticket.
+app.patch('/api/orders/:id/items/:itemId/ready', requireRole('kitchen'), (req, res) => {
+  const order = loadOrder(Number(req.params.id));
+  if (!order || order.status !== 'paid') return res.status(404).json({ error: 'Order not found' });
+  const item = order.items.find((i) => i.id === Number(req.params.itemId) && i.sends_to_kitchen);
+  if (!item) return res.status(404).json({ error: 'That item is no longer on the ticket' });
+  const ready = req.body?.ready !== false;
+  if (ready === !!item.ready_at) return res.json({ ...order, undo: null });
+
+  const { result: updated, undo } = undoable(req, `#${order.receipt_label}: ${item.qty}× ${item.name} ${ready ? 'ready' : 'not ready'}`,
+    () => [['orders', 'id = ?', order.id], ['order_items', 'order_id = ?', order.id]], () => {
+      const now = new Date().toISOString();
+      db.prepare('UPDATE order_items SET ready_at = ? WHERE id = ?').run(ready ? now : null, item.id);
+      const { left } = db.prepare('SELECT COUNT(*) AS left FROM order_items WHERE order_id = ? AND sends_to_kitchen = 1 AND ready_at IS NULL').get(order.id);
+      if (ready && left === 0 && ['new', 'preparing'].includes(order.kitchen_status)) {
+        db.prepare("UPDATE orders SET kitchen_status = 'ready', kitchen_started_at = COALESCE(kitchen_started_at, ?), kitchen_ready_at = ? WHERE id = ?")
+          .run(now, now, order.id);
+      } else if (ready && order.kitchen_status === 'new') {
+        db.prepare("UPDATE orders SET kitchen_status = 'preparing', kitchen_started_at = ? WHERE id = ?").run(now, order.id);
+      } else if (!ready && order.kitchen_status === 'ready') {
+        db.prepare("UPDATE orders SET kitchen_status = 'preparing', kitchen_ready_at = NULL WHERE id = ?").run(order.id);
+      }
+      return loadOrder(order.id);
+    });
+  announceTicket(updated);
+  res.json({ ...updated, undo });
 });
 
 // ---------- Admin: every day ----------
@@ -1230,8 +1787,91 @@ app.get('/api/admin/day', (req, res) => {
   const date = req.query.date ?? localDate();
   if (!isDate(date)) return res.status(400).json({ error: 'date must be YYYY-MM-DD' });
   const logs = db.prepare('SELECT * FROM activity_log WHERE business_date = ? ORDER BY id DESC').all(date);
-  res.json({ ...dayReport(date), logs });
+  const [from, to] = dayRange(date);
+  res.json({
+    ...dayReport(date), logs,
+    service: serviceStats(from, to), parties: partiesBetween(from, to), feedback: feedbackBetween(from, to), staff: staffStats(from, to),
+  });
 });
+
+const average = (list) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : null);
+const oneDecimal = (n) => (n === null ? null : Math.round(n * 10) / 10);
+const minutesBetween = (a, b) => (Date.parse(b) - Date.parse(a)) / 60_000;
+
+// Key performance indicators for table service between two UTC instants: guests, how long they stayed,
+// how fast the kitchen was, spend per guest, ratings and discounts.
+function serviceStats(from, to) {
+  const parties = db.prepare('SELECT * FROM seatings WHERE arrived_at >= ? AND arrived_at < ?').all(from, to);
+  const guests = parties.reduce((n, p) => n + p.guests, 0);
+  const stays = parties.filter((p) => p.left_at).map((p) => minutesBetween(p.arrived_at, p.left_at)).filter((m) => m >= 0);
+  const orders = db
+    .prepare("SELECT seating_id, total_cents, discount_cents, created_at, kitchen_ready_at FROM orders WHERE status = 'paid' AND created_at >= ? AND created_at < ?")
+    .all(from, to);
+  const dineIn = orders.filter((o) => o.seating_id);
+  const kitchen = orders.filter((o) => o.kitchen_ready_at).map((o) => minutesBetween(o.created_at, o.kitchen_ready_at)).filter((m) => m >= 0);
+  const feedback = db.prepare('SELECT rating FROM feedback WHERE at >= ? AND at < ?').all(from, to);
+  const ratings = feedback.filter((f) => f.rating).map((f) => f.rating);
+  const discounted = orders.filter((o) => o.discount_cents > 0);
+  return {
+    parties: parties.length,
+    guests,
+    vip_parties: parties.filter((p) => p.vip).length,
+    repeat_parties: parties.filter((p) => p.repeat_customer).length,
+    avg_stay_minutes: stays.length ? Math.round(average(stays)) : null,
+    avg_kitchen_minutes: oneDecimal(average(kitchen)),
+    kitchen_tickets: kitchen.length,
+    dine_in_receipts: dineIn.length,
+    takeout_receipts: orders.length - dineIn.length,
+    per_guest_cents: guests ? Math.round(dineIn.reduce((n, o) => n + o.total_cents, 0) / guests) : null,
+    feedback_count: feedback.length,
+    avg_rating: oneDecimal(average(ratings)),
+    discount_count: discounted.length,
+    discount_cents: discounted.reduce((n, o) => n + o.discount_cents, 0),
+  };
+}
+
+// Every party seated in the period: table, guests, arrival, order and exit times, what they spent and said.
+function partiesBetween(from, to) {
+  const parties = db.prepare(
+    `SELECT s.*, t.name AS table_name FROM seatings s LEFT JOIN floor_tables t ON t.id = s.table_id
+      WHERE s.arrived_at >= ? AND s.arrived_at < ? ORDER BY s.arrived_at`
+  ).all(from, to);
+  const ordersOf = db.prepare('SELECT id, station, receipt_no, created_at, total_cents, status FROM orders WHERE seating_id = ? ORDER BY created_at');
+  const feedbackOf = db.prepare('SELECT rating, comment FROM feedback WHERE seating_id = ? ORDER BY id');
+  return parties.map((p) => {
+    const orders = ordersOf.all(p.id).map((o) => ({ ...o, receipt_label: receiptLabel(o) }));
+    const paid = orders.filter((o) => o.status === 'paid');
+    return {
+      ...p, orders, feedback: feedbackOf.all(p.id),
+      spent_cents: paid.reduce((n, o) => n + o.total_cents, 0),
+      first_order_at: paid[0]?.created_at ?? null,
+      last_order_at: paid.at(-1)?.created_at ?? null,
+    };
+  });
+}
+
+function feedbackBetween(from, to) {
+  return db.prepare(
+    `SELECT f.*, t.name AS table_name, o.station, o.receipt_no FROM feedback f
+       LEFT JOIN seatings s ON s.id = f.seating_id LEFT JOIN floor_tables t ON t.id = s.table_id
+       LEFT JOIN orders o ON o.id = f.order_id
+      WHERE f.at >= ? AND f.at < ? ORDER BY f.id DESC`
+  ).all(from, to).map((f) => ({ ...f, receipt_label: f.receipt_no ? receiptLabel(f) : null }));
+}
+
+// Each person's sales, voids and edits (staff on a shared PIN are grouped by till).
+function staffStats(from, to) {
+  return db.prepare(
+    `SELECT COALESCE(staff_name, CASE station WHEN 'barista' THEN 'Barista (shared PIN)' ELSE 'Cashier (shared PIN)' END) AS name,
+            COALESCE(SUM(status = 'paid'), 0) AS receipts,
+            COALESCE(SUM(CASE WHEN status = 'paid' THEN total_cents END), 0) AS gross_cents,
+            COALESCE(SUM(status = 'voided'), 0) AS voids,
+            COALESCE(SUM(edit_count > 0), 0) AS edited,
+            COALESCE(SUM(CASE WHEN status = 'paid' THEN discount_cents END), 0) AS discount_cents
+       FROM orders WHERE created_at >= ? AND created_at < ?
+      GROUP BY name ORDER BY gross_cents DESC`
+  ).all(from, to);
+}
 
 // Daily performance for the last N days (default 30), newest first. Quiet days are left out.
 app.get('/api/admin/history', (req, res) => {
@@ -1512,6 +2152,7 @@ app.get('/api/admin/period', (req, res) => {
       key, future: key > today, gross_cents: salesByDay.get(key) ?? 0, order_count: receiptsByDay.get(key) ?? 0,
     })) : undefined,
     payday: paydayStats(salesByDay, start, elapsedDays),
+    service: serviceStats(start.toISOString(), end.toISOString()),
   });
 });
 
@@ -1540,18 +2181,23 @@ app.post('/api/admin/events', (req, res) => {
   if (!isDate(start) || !isDate(end) || end < start) return res.status(400).json({ error: 'Pick a start date and an end date on or after it' });
   if (!['iligan', 'national'].includes(kind)) return res.status(400).json({ error: 'Choose Iligan or Philippines' });
   const cleanNote = typeof note === 'string' && note.trim() ? note.trim().slice(0, 140) : null;
-  const id = Number(db.prepare('INSERT INTO events (name, start_date, end_date, kind, note, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(name.trim(), start, end, kind, cleanNote, new Date().toISOString()).lastInsertRowid);
-  logActivity(req, 'event.added', `Added event ${name.trim()} (${start}${end !== start ? ` to ${end}` : ''})`);
-  res.status(201).json({ id });
+  let id = 0;
+  const { undo } = undoable(req, `Added event ${name.trim()}`, () => [['events', 'id = ?', id]], () => {
+    id = Number(db.prepare('INSERT INTO events (name, start_date, end_date, kind, note, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(name.trim(), start, end, kind, cleanNote, new Date().toISOString()).lastInsertRowid);
+    logActivity(req, 'event.added', `Added event ${name.trim()} (${start}${end !== start ? ` to ${end}` : ''})`);
+  });
+  res.status(201).json({ id, undo });
 });
 
 app.delete('/api/admin/events/:id', (req, res) => {
   const event = db.prepare('SELECT * FROM events WHERE id = ?').get(Number(req.params.id));
   if (!event) return res.status(404).json({ error: 'Event not found' });
-  db.prepare('DELETE FROM events WHERE id = ?').run(event.id);
-  logActivity(req, 'event.removed', `Removed event ${event.name}`);
-  res.json({ ok: true });
+  const { undo } = undoable(req, `Removed event ${event.name}`, () => [['events', 'id = ?', event.id]], () => {
+    db.prepare('DELETE FROM events WHERE id = ?').run(event.id);
+    logActivity(req, 'event.removed', `Removed event ${event.name}`);
+  });
+  res.json({ ok: true, undo });
 });
 
 app.post('/api/admin/events/visibility', (req, res) => {
@@ -1560,8 +2206,10 @@ app.post('/api/admin/events/visibility', (req, res) => {
   const set = hiddenEvents();
   if (hidden) set.add(key);
   else set.delete(key);
-  setSetting('hidden_events', JSON.stringify([...set]));
-  res.json({ hidden: [...set] });
+  const { undo } = undoable(req, `${hidden ? 'Hid' : 'Showed'} an event`, () => [['settings', 'key = ?', 'hidden_events']], () => {
+    setSetting('hidden_events', JSON.stringify([...set]));
+  });
+  res.json({ hidden: [...set], undo });
 });
 
 // Admin: items waiting for approval.
@@ -1576,9 +2224,12 @@ app.post('/api/admin/menu-requests/:id', (req, res) => {
 
   const { decision } = req.body ?? {};
   const now = new Date().toISOString();
+  let apply;
   if (decision === 'reject') {
-    db.prepare("UPDATE menu_items SET status = 'rejected', active = 0, reviewed_at = ? WHERE id = ?").run(now, item.id);
-    logActivity(req, 'menu.rejected', `Rejected menu item ${item.name}`);
+    apply = () => {
+      db.prepare("UPDATE menu_items SET status = 'rejected', active = 0, reviewed_at = ? WHERE id = ?").run(now, item.id);
+      logActivity(req, 'menu.rejected', `Rejected menu item ${item.name}`);
+    };
   } else if (decision === 'approve') {
     const edited = {
       name: req.body.name ?? item.name,
@@ -1587,20 +2238,277 @@ app.post('/api/admin/menu-requests/:id', (req, res) => {
     };
     const problem = menuItemProblem(edited, item.id);
     if (problem) return res.status(400).json({ error: problem });
-    db.prepare(
-      "UPDATE menu_items SET status = 'approved', name = ?, category = ?, price_cents = ?, reviewed_at = ? WHERE id = ?"
-    ).run(edited.name.trim(), edited.category.trim(), edited.priceCents, now, item.id);
-    logActivity(req, 'menu.approved',
-      `Approved menu item ${edited.name.trim()} (${edited.category.trim()}) at ${money(edited.priceCents)}`);
+    apply = () => {
+      db.prepare(
+        "UPDATE menu_items SET status = 'approved', name = ?, category = ?, price_cents = ?, reviewed_at = ? WHERE id = ?"
+      ).run(edited.name.trim(), edited.category.trim(), edited.priceCents, now, item.id);
+      logActivity(req, 'menu.approved',
+        `Approved menu item ${edited.name.trim()} (${edited.category.trim()}) at ${money(edited.priceCents)}`);
+    };
   } else {
     return res.status(400).json({ error: 'decision must be approve or reject' });
   }
+  const { undo } = undoable(req, `${decision === 'approve' ? 'Approved' : 'Rejected'} ${item.name}`, () => [['menu_items', 'id = ?', item.id]], apply);
 
   io.to(['pos', 'barista', 'admin']).emit('menu.updated');
-  res.json(db.prepare('SELECT * FROM menu_items WHERE id = ?').get(item.id));
+  res.json({ ...db.prepare('SELECT * FROM menu_items WHERE id = ?').get(item.id), undo });
 });
 
+// ---------- Admin: floor plan, add-ons and discounts ----------
+
+app.get('/api/admin/setup', (req, res) => {
+  res.json({
+    ...floorState(),
+    addons: activeAddons(),
+    discounts: activeDiscounts(),
+    categories: db.prepare("SELECT DISTINCT category FROM menu_items WHERE active = 1 AND status = 'approved' ORDER BY category").all().map((r) => r.category),
+  });
+});
+
+// Size of a table on the floor: 2 seats square, 4 seats long (turned = standing the other way).
+const TABLE_SIZE = { 2: [100, 100], 4: [160, 110] };
+const clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
+
+// Checks a table or landmark from the floor editor and keeps it on the floor.
+function readFloorItem(raw, current = null) {
+  const kind = current?.kind ?? (raw?.kind === 'landmark' ? 'landmark' : 'table');
+  const name = raw?.name === undefined ? current?.name : cleanText(raw.name, 20);
+  if (!name) throw httpError(400, 'Give it a name, e.g. T5 or Window 2');
+  if (kind === 'table' && db.prepare("SELECT 1 FROM floor_tables WHERE lower(name) = lower(?) AND id != ? AND active = 1 AND kind = 'table'")
+    .get(name, current?.id ?? 0)) {
+    throw httpError(400, `There is already a table called ${name}`);
+  }
+  const seats = kind === 'table' ? Number(raw?.seats ?? current?.seats ?? 4) : 0;
+  if (kind === 'table' && !TABLE_SIZE[seats]) throw httpError(400, 'Tables have 2 or 4 seats');
+  let w = Math.round(Number(raw?.w ?? current?.w ?? 160));
+  let h = Math.round(Number(raw?.h ?? current?.h ?? 60));
+  if (kind === 'table') {
+    const turned = typeof raw?.turned === 'boolean' ? raw.turned : current ? current.h > current.w : false;
+    const [long, short] = TABLE_SIZE[seats];
+    [w, h] = turned ? [short, long] : [long, short];
+  } else if (!(w >= 30 && w <= FLOOR.w && h >= 30 && h <= FLOOR.h)) {
+    throw httpError(400, "That size doesn't fit on the floor");
+  }
+  const x = clamp(Math.round(Number(raw?.x ?? current?.x ?? 20)), 0, FLOOR.w - w);
+  const y = clamp(Math.round(Number(raw?.y ?? current?.y ?? 20)), 0, FLOOR.h - h);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) throw httpError(400, 'Invalid position');
+  return { name, kind, seats, x, y, w, h };
+}
+
+const findFloorItem = (id) => db.prepare('SELECT * FROM floor_tables WHERE id = ? AND active = 1').get(Number(id));
+
+app.post('/api/admin/floor', (req, res) => {
+  const f = readFloorItem(req.body);
+  let id = 0;
+  const { undo } = undoable(req, `Added ${f.name} to the floor plan`, () => [['floor_tables', 'id = ?', id]], () => {
+    id = Number(db.prepare('INSERT INTO floor_tables (name, kind, seats, x, y, w, h) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(f.name, f.kind, f.seats, f.x, f.y, f.w, f.h).lastInsertRowid);
+  });
+  announceFloor();
+  res.status(201).json({ ...f, id, undo });
+});
+
+// Move, rename, turn, or change the seats.
+app.patch('/api/admin/floor/:id', (req, res) => {
+  const current = findFloorItem(req.params.id);
+  if (!current) return res.status(404).json({ error: 'Not on the floor plan any more' });
+  const f = readFloorItem(req.body, current);
+  const text = f.name !== current.name ? `Renamed ${current.name} to ${f.name}`
+    : f.seats !== current.seats ? `${f.name}: ${f.seats} seats`
+    : f.w !== current.w || f.h !== current.h ? `Turned or resized ${f.name}` : `Moved ${f.name}`;
+  const { undo } = undoable(req, text, () => [['floor_tables', 'id = ?', current.id]], () => {
+    db.prepare('UPDATE floor_tables SET name = ?, seats = ?, x = ?, y = ?, w = ?, h = ? WHERE id = ?')
+      .run(f.name, f.seats, f.x, f.y, f.w, f.h, current.id);
+  });
+  announceFloor();
+  res.json({ ...f, id: current.id, undo });
+});
+
+app.delete('/api/admin/floor/:id', (req, res) => {
+  const current = findFloorItem(req.params.id);
+  if (!current) return res.status(404).json({ error: 'Already removed' });
+  if (current.kind === 'table' && openSeating(current.id)) {
+    return res.status(409).json({ error: `Guests are still at ${current.name}. Mark them as left first.` });
+  }
+  const { undo } = undoable(req, `Removed ${current.name} from the floor plan`, () => [['floor_tables', 'id = ?', current.id]], () => {
+    db.prepare('UPDATE floor_tables SET active = 0 WHERE id = ?').run(current.id);
+  });
+  announceFloor();
+  res.json({ ok: true, undo });
+});
+
+function readAddon(raw, current = null) {
+  const name = raw?.name === undefined ? current?.name : cleanText(raw.name, 40);
+  if (!name) throw httpError(400, 'Give the add-on a name, e.g. Extra shot or No onions');
+  if (db.prepare('SELECT 1 FROM addons WHERE lower(name) = lower(?) AND id != ? AND active = 1').get(name, current?.id ?? 0)) {
+    throw httpError(400, `"${name}" is already an add-on`);
+  }
+  const priceCents = raw?.priceCents === undefined ? current?.price_cents : raw.priceCents;
+  if (!Number.isInteger(priceCents) || priceCents < 0 || priceCents > 100_000) {
+    throw httpError(400, 'Enter a price, or 0 for a free request such as "No onions"');
+  }
+  const categories = raw?.categories === undefined ? JSON.parse(current?.categories ?? '[]') : raw.categories;
+  if (!Array.isArray(categories) || categories.some((c) => typeof c !== 'string' || !c.trim() || c.length > 30)) {
+    throw httpError(400, 'Choose the menu categories it is offered for');
+  }
+  return { name, priceCents, categories: JSON.stringify([...new Set(categories.map((c) => c.trim()))]) };
+}
+
+const announceMenu = () => io.to([...SELLERS, 'admin']).emit('menu.updated');
+const findAddonActive = (id) => db.prepare('SELECT * FROM addons WHERE id = ? AND active = 1').get(Number(id));
+
+app.post('/api/admin/addons', (req, res) => {
+  const a = readAddon(req.body);
+  let id = 0;
+  const { undo } = undoable(req, `Added add-on ${a.name}`, () => [['addons', 'id = ?', id]], () => {
+    id = Number(db.prepare('INSERT INTO addons (name, price_cents, categories) VALUES (?, ?, ?)').run(a.name, a.priceCents, a.categories).lastInsertRowid);
+    logActivity(req, 'addon.added', `Added add-on ${a.name} (${money(a.priceCents)})`);
+  });
+  announceMenu();
+  res.status(201).json({ id, undo });
+});
+
+app.patch('/api/admin/addons/:id', (req, res) => {
+  const current = findAddonActive(req.params.id);
+  if (!current) return res.status(404).json({ error: 'Add-on not found' });
+  const a = readAddon(req.body, current);
+  const { undo } = undoable(req, `Changed add-on ${a.name}`, () => [['addons', 'id = ?', current.id]], () => {
+    db.prepare('UPDATE addons SET name = ?, price_cents = ?, categories = ? WHERE id = ?').run(a.name, a.priceCents, a.categories, current.id);
+    if (a.priceCents !== current.price_cents) logActivity(req, 'addon.changed', `Add-on ${a.name}: ${money(current.price_cents)} → ${money(a.priceCents)}`);
+  });
+  announceMenu();
+  res.json({ ok: true, undo });
+});
+
+app.delete('/api/admin/addons/:id', (req, res) => {
+  const current = findAddonActive(req.params.id);
+  if (!current) return res.status(404).json({ error: 'Already removed' });
+  const { undo } = undoable(req, `Removed add-on ${current.name}`, () => [['addons', 'id = ?', current.id]], () => {
+    db.prepare('UPDATE addons SET active = 0 WHERE id = ?').run(current.id);
+    logActivity(req, 'addon.removed', `Removed add-on ${current.name}`);
+  });
+  announceMenu();
+  res.json({ ok: true, undo });
+});
+
+function readDiscountSetup(raw, current = null) {
+  const name = raw?.name === undefined ? current?.name : cleanText(raw.name, 40);
+  if (!name) throw httpError(400, 'Give the discount a name, e.g. Senior Citizen');
+  if (db.prepare('SELECT 1 FROM discounts WHERE lower(name) = lower(?) AND id != ? AND active = 1').get(name, current?.id ?? 0)) {
+    throw httpError(400, `"${name}" is already a discount`);
+  }
+  const percent = raw?.percent === undefined ? current?.percent : Number(raw.percent);
+  if (!(percent > 0 && percent <= 100)) throw httpError(400, 'Enter a percentage between 1 and 100');
+  const needsId = raw?.needsId === undefined ? current?.needs_id : raw.needsId ? 1 : 0;
+  return { name, percent: Math.round(percent * 100) / 100, needsId };
+}
+const findDiscountActive = (id) => db.prepare('SELECT * FROM discounts WHERE id = ? AND active = 1').get(Number(id));
+
+app.post('/api/admin/discounts', (req, res) => {
+  const d = readDiscountSetup(req.body);
+  let id = 0;
+  const { undo } = undoable(req, `Added discount ${d.name}`, () => [['discounts', 'id = ?', id]], () => {
+    id = Number(db.prepare('INSERT INTO discounts (name, percent, needs_id) VALUES (?, ?, ?)').run(d.name, d.percent, d.needsId).lastInsertRowid);
+    logActivity(req, 'discount.added', `Added discount ${d.name} (${d.percent}%)`);
+  });
+  announceMenu();
+  res.status(201).json({ id, undo });
+});
+
+app.patch('/api/admin/discounts/:id', (req, res) => {
+  const current = findDiscountActive(req.params.id);
+  if (!current) return res.status(404).json({ error: 'Discount not found' });
+  const d = readDiscountSetup(req.body, current);
+  const { undo } = undoable(req, `Changed discount ${d.name}`, () => [['discounts', 'id = ?', current.id]], () => {
+    db.prepare('UPDATE discounts SET name = ?, percent = ?, needs_id = ? WHERE id = ?').run(d.name, d.percent, d.needsId, current.id);
+    logActivity(req, 'discount.changed', `Discount ${d.name}: ${d.percent}%${d.needsId ? ', needs an ID' : ''}`);
+  });
+  announceMenu();
+  res.json({ ok: true, undo });
+});
+
+app.delete('/api/admin/discounts/:id', (req, res) => {
+  const current = findDiscountActive(req.params.id);
+  if (!current) return res.status(404).json({ error: 'Already removed' });
+  const { undo } = undoable(req, `Removed discount ${current.name}`, () => [['discounts', 'id = ?', current.id]], () => {
+    db.prepare('UPDATE discounts SET active = 0 WHERE id = ?').run(current.id);
+    logActivity(req, 'discount.removed', `Removed discount ${current.name}`);
+  });
+  announceMenu();
+  res.json({ ok: true, undo });
+});
+
+// ---------- Undo ----------
+
+app.use('/api/undo', requireRole('pos', 'barista', 'kitchen', 'inventory'));
+
+// Today's changes made on this screen by this person, newest first.
+app.get('/api/undo', (req, res) => {
+  res.json(db.prepare(
+    `SELECT id, at, label FROM undo_log
+      WHERE role = ? AND staff_id = ? AND business_date = ? AND undone_at IS NULL ORDER BY id DESC LIMIT 20`
+  ).all(req.role, req.staff?.id ?? 0, localDate()));
+});
+
+app.post('/api/undo/:id', (req, res) => {
+  const entry = db.prepare('SELECT * FROM undo_log WHERE id = ? AND role = ? AND staff_id = ?')
+    .get(Number(req.params.id), req.role, req.staff?.id ?? 0);
+  if (!entry) return res.status(404).json({ error: 'Nothing to undo' });
+  if (entry.undone_at) return res.status(409).json({ error: 'Already undone' });
+  if (entry.business_date !== localDate()) return res.status(403).json({ error: "Only today's changes can be undone" });
+  const changes = JSON.parse(entry.changes);
+  const orderId = changes.find((c) => c.table === 'orders')?.key ?? null;
+
+  transaction(() => {
+    if (entry.kind === 'sale') {
+      // Undoing a sale voids it, so the receipt number and the record stay. The table it seated is cleared.
+      const order = loadOrder(orderId);
+      const problem = changeProblem(order, req);
+      if (problem) throw httpError(...problem);
+      voidOrder(req, order, 'Undone at the till');
+      db.prepare('UPDATE orders SET seating_id = NULL WHERE id = ?').run(order.id);
+      db.exec('SAVEPOINT seat');
+      try {
+        restore(changes.filter((c) => c.table === 'seatings'));
+        db.exec('RELEASE seat');
+      } catch (err) {
+        db.exec('ROLLBACK TO seat');
+        db.exec('RELEASE seat');
+        if (err.status !== 409) throw err;
+      }
+    } else {
+      restore(changes);
+    }
+    db.prepare('UPDATE undo_log SET undone_at = ? WHERE id = ?').run(new Date().toISOString(), entry.id);
+    logActivity(req, 'undo', `Undid: ${entry.label}`, orderId);
+  });
+  announceUndo(req, changes);
+  res.json({ ok: true, label: entry.label });
+});
+
+// Tells every screen what an undo changed.
+function announceUndo(req, changes) {
+  const tables = new Set(changes.map((c) => c.table));
+  const orderIds = new Set(changes.filter((c) => c.table === 'orders').map((c) => c.key));
+  for (const c of changes) if (c.table === 'order_items') orderIds.add((c.after ?? c.before).order_id);
+  for (const id of orderIds) {
+    const order = loadOrder(id);
+    if (order) io.to(SELLER_ROOMS).emit('order.updated', order);
+  }
+  if (orderIds.size || tables.has('seatings') || tables.has('floor_tables')) announceFloor();
+  if (['menu_items', 'addons', 'discounts'].some((t) => tables.has(t))) announceMenu();
+  if (tables.has('feedback')) io.to('admin').emit('feedback.updated');
+  for (const c of changes.filter((c) => c.table === 'inventory_items')) {
+    const item = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(c.key);
+    if (c.after && item.quantity !== c.after.quantity) logStock(req, item, 'undone', item.quantity - c.after.quantity, 'Undo');
+    if (item.active) announceStock(req, c.after, item);
+    else io.to([...STOCK_KEEPERS, 'admin']).emit('inventory.updated', item);
+  }
+  io.to('admin').emit('undo.done');
+}
+
 app.use((err, req, res, next) => {
+  if (err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: err.message });
   console.error(err);
   res.status(500).json({ error: 'Server error' });
 });

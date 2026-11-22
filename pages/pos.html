@@ -17,19 +17,31 @@
   <div class="pos-app">
     <section class="pos-main">
       <header class="pos-head">
-        <span class="logo mark" role="img" aria-label="Café Ambiente"></span>
+        <a href="/" class="logo mark" aria-label="Café Ambiente – back to all screens" title="All screens"></a>
         <span id="station-name" class="station-name" hidden>Barista</span>
         <nav class="views" aria-label="POS sections">
           <button class="view-tab active" data-view="menu">Menu</button>
+          <button class="view-tab" data-view="tables">Tables <span id="tables-count" class="tab-count" hidden></span></button>
           <button class="view-tab" data-view="receipts">Receipts</button>
           <button class="view-tab" data-view="today">Today</button>
         </nav>
         <div class="head-right">
-          <button id="new-item" class="link">+ New item</button>
-          <button id="printer-settings" class="link">Printer</button>
           <span id="conn" class="badge">Connecting…</span>
           <span id="who" class="who" hidden></span>
-          <button id="logout" class="link" onclick="logout()">Log out</button>
+          <button id="undo-btn" class="icon-btn" aria-label="Undo" title="Undo">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+          </button>
+          <div class="more">
+            <button id="more-btn" class="icon-btn" aria-label="More" title="More" aria-haspopup="true" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+            </button>
+            <div id="more-menu" class="menu-pop" hidden>
+              <button id="availability" type="button">Mark items sold out</button>
+              <button id="new-item" type="button">Add a new menu item</button>
+              <button id="printer-settings" type="button">Till settings</button>
+              <button id="logout" type="button" onclick="logout()">Log out</button>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -38,16 +50,32 @@
         <div class="tools">
           <input id="search" class="search" type="search" placeholder="Search the menu" autocomplete="off" aria-label="Search the menu">
           <nav id="categories" class="categories" aria-label="Menu categories"></nav>
-          <button id="availability" class="btn small avail-toggle" aria-pressed="false">Availability</button>
         </div>
-        <p id="avail-hint" class="avail-hint" hidden>Tap an item to mark it unavailable, or tap it again to make it available. Every till updates straight away.</p>
+        <div id="avail-hint" class="avail-bar" hidden>
+          <span>Tap items to mark them sold out, or tap again to make them available. Every till updates straight away.</span>
+          <button id="avail-done" class="btn small primary" type="button">Done</button>
+        </div>
         <div id="menu" class="menu-grid"></div>
+      </div>
+
+      <!-- Floor plan: who is sitting where -->
+      <div id="view-tables" class="view" hidden>
+        <div class="tables-layout">
+          <div class="floor-wrap">
+            <svg id="floor-map" class="floor-map" viewBox="0 0 1000 640" role="group" aria-label="Floor plan"></svg>
+            <div class="floor-key" aria-hidden="true">
+              <span><i class="k-free"></i>Free</span><span><i class="k-busy"></i>Seated</span>
+              <span><i class="k-vip"></i>VIP</span><span><i class="k-cooking"></i>In the kitchen</span><span><i class="k-ready"></i>Ready to serve</span>
+            </div>
+          </div>
+          <aside id="table-panel" class="table-panel" aria-live="polite"></aside>
+        </div>
       </div>
 
       <!-- Today's receipts: edit or void -->
       <div id="view-receipts" class="view" hidden>
         <div class="tools">
-          <input id="receipt-search" class="search" type="search" placeholder="Find a receipt number or item" autocomplete="off" aria-label="Find a receipt">
+          <input id="receipt-search" class="search" type="search" placeholder="Find a receipt number, table or item" autocomplete="off" aria-label="Find a receipt">
         </div>
         <div id="receipt-list" class="receipt-list"></div>
       </div>
@@ -73,10 +101,15 @@
         <button id="clear" class="link">Clear</button>
       </div>
       <p id="edit-banner" class="edit-banner" hidden></p>
+      <div class="order-meta">
+        <button id="pick-table" class="meta-btn" type="button"><span>Table</span><strong id="table-choice">Take-out</strong></button>
+        <button id="pick-discount" class="meta-btn" type="button"><span>Discount</span><strong id="discount-choice">None</strong></button>
+      </div>
       <ul id="cart-lines" class="cart-lines"></ul>
       <div class="cart-foot">
         <dl class="totals">
-          <dt class="tax-row">Subtotal</dt><dd class="tax-row" id="subtotal"></dd>
+          <dt class="sub-row">Subtotal</dt><dd class="sub-row" id="subtotal"></dd>
+          <dt class="disc-row" id="discount-label">Discount</dt><dd class="disc-row" id="discount-amount"></dd>
           <dt class="tax-row">Tax</dt><dd class="tax-row" id="tax"></dd>
           <dt class="grand">Total</dt><dd id="total" class="grand"></dd>
         </dl>
@@ -84,7 +117,6 @@
         <div id="pay-area" class="pay-area">
           <div class="tender">
             <label for="tendered">Cash received</label>
-            <button id="reset-tender" class="link">Reset</button>
             <input id="tendered" inputmode="decimal" placeholder="0.00" autocomplete="off">
           </div>
           <div id="quick-cash" class="quick-cash"></div>
@@ -101,7 +133,10 @@
         </div>
 
         <p id="status" class="status" role="status"></p>
-        <button id="print-last" class="btn print-btn" hidden>Print receipt</button>
+        <div class="after-sale">
+          <button id="print-last" class="btn print-btn" hidden>Print receipt</button>
+          <button id="seat-last" class="btn print-btn" hidden>Seat at a table</button>
+        </div>
         <p id="pending" class="status warn" hidden></p>
       </div>
     </aside>
@@ -126,6 +161,96 @@
     </form>
   </dialog>
 
+  <!-- One line of the order: add-ons, a note for the kitchen, quantity -->
+  <dialog id="line-dialog" class="sheet" aria-labelledby="line-title">
+    <form id="line-form" novalidate>
+      <h2 id="line-title"></h2>
+      <p id="line-price" class="hint"></p>
+      <div id="line-addons-block">
+        <h3 class="sheet-sub">Add-ons &amp; requests</h3>
+        <div id="line-addons" class="choice-chips"></div>
+      </div>
+      <label>Note for the kitchen <input name="note" maxlength="80" autocomplete="off" placeholder="e.g. no ice, sauce on the side"></label>
+      <div class="line-qty">
+        <span>Quantity</span>
+        <span class="qty">
+          <button type="button" data-line-qty="-1" aria-label="One less">−</button>
+          <span id="line-qty-value">1</span>
+          <button type="button" data-line-qty="1" aria-label="One more">+</button>
+        </span>
+      </div>
+      <p id="line-error" class="status error" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" id="line-remove" class="btn danger-outline">Remove</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="discount-dialog" class="sheet" aria-labelledby="discount-title">
+    <form id="discount-form" novalidate>
+      <h2 id="discount-title">Discount</h2>
+      <div id="discount-options" class="choice-list"></div>
+      <div id="discount-id-fields" class="id-fields" hidden>
+        <label>ID number <input name="ref" maxlength="40" autocomplete="off" placeholder="e.g. OSCA / PWD ID no."></label>
+        <label>Name on the ID <input name="holder" maxlength="60" autocomplete="off"></label>
+      </div>
+      <p id="discount-error" class="status error" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Apply</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Table picker: the floor plan, then how many guests -->
+  <dialog id="seat-dialog" class="sheet map-sheet" aria-labelledby="seat-title">
+    <form id="seat-form" novalidate>
+      <h2 id="seat-title">Where are they sitting?</h2>
+      <p id="seat-hint" class="hint">Tap their table.</p>
+      <svg id="pick-map" class="floor-map" viewBox="0 0 1000 640" role="group" aria-label="Choose a table"></svg>
+      <div id="seat-details" class="seat-details" hidden>
+        <p id="seat-occupied" class="seat-occupied" hidden></p>
+        <div id="seat-mode" class="mode-choice" hidden>
+          <label class="check"><input type="radio" name="mode" value="join" checked> Same party – add to their table</label>
+          <label class="check"><input type="radio" name="mode" value="new"> New guests – the others have left</label>
+        </div>
+        <div id="seat-party" class="party-fields"></div>
+      </div>
+      <p id="seat-error" class="status error" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" id="seat-takeout" class="btn ghost">Take-out / no table</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button type="submit" id="seat-ok" class="btn primary" disabled>Choose a table</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Guests leaving, or a comment on a receipt -->
+  <dialog id="leave-dialog" class="sheet" aria-labelledby="leave-title">
+    <form id="leave-form" novalidate>
+      <h2 id="leave-title">Guests left</h2>
+      <p id="leave-summary" class="hint"></p>
+      <h3 class="sheet-sub">How was their visit? <small>(optional)</small></h3>
+      <div class="stars" role="radiogroup" aria-label="Rating">
+        <label><input type="radio" name="rating" value="1"><span aria-label="1 star">★</span></label>
+        <label><input type="radio" name="rating" value="2"><span aria-label="2 stars">★</span></label>
+        <label><input type="radio" name="rating" value="3"><span aria-label="3 stars">★</span></label>
+        <label><input type="radio" name="rating" value="4"><span aria-label="4 stars">★</span></label>
+        <label><input type="radio" name="rating" value="5"><span aria-label="5 stars">★</span></label>
+      </div>
+      <label>Customer's comment <textarea name="comment" maxlength="500" rows="3" placeholder="What they said about the food, service, place…"></textarea></label>
+      <p id="leave-error" class="status error" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button type="submit" id="leave-ok" class="btn primary">Clear the table</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="void-dialog" class="sheet" aria-labelledby="void-title">
     <form id="void-form" novalidate>
       <h2 id="void-title">Void receipt</h2>
@@ -146,7 +271,10 @@
 
   <dialog id="printer-dialog" class="sheet" aria-labelledby="printer-title">
     <form id="printer-form" method="dialog">
-      <h2 id="printer-title">Receipt printer</h2>
+      <h2 id="printer-title">Till settings</h2>
+      <h3 class="sheet-sub">Tables</h3>
+      <label class="check"><input type="checkbox" name="askTable"> Ask which table after every sale</label>
+      <h3 class="sheet-sub">Receipt printer</h3>
       <p class="hint">Receipts print through this tablet's own printing (AirPrint on iPad). Pair the receipt printer with the tablet first, then pick it the first time the print screen opens.</p>
       <fieldset class="paper-choice">
         <legend>Paper width</legend>
@@ -170,6 +298,7 @@
     const socket = io();
     showConnection(socket, document.getElementById('conn'));
     const $ = (id) => document.getElementById(id);
+    setupUndo($('undo-btn'));
 
     // This page is both tills: /pos is the cashier, /barista the coffee bar. Each keeps its own
     // receipts, numbering, saved offline sales and printer settings.
@@ -183,6 +312,7 @@
     }
     const STORE = IS_BARISTA ? 'barista' : 'pos';
     const MENU_KEY = `${STORE}.menu`;
+    const FLOOR_KEY = `${STORE}.floor`;
     const PENDING_KEY = `${STORE}.pendingOrders`;
     const label = (o) => o.receipt_label ?? o.receipt_no; // "1024" at the cashier, "B-0012" at the bar
 
@@ -193,17 +323,13 @@
       try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
     }
 
-    function showToast(text) {
-      const toast = $('toast');
-      toast.textContent = text;
-      toast.hidden = false;
-      clearTimeout(showToast.timer);
-      showToast.timer = setTimeout(() => (toast.hidden = true), 7000);
-    }
-
-    function setStatus(text, kind = '') {
-      $('status').textContent = text;
+    // The line under the order panel. With `undo`, it carries an Undo button for that change.
+    function setStatus(text, kind = '', undo = null) {
+      $('status').innerHTML = esc(text) + (undo ? ' <button type="button" class="link status-undo">Undo</button>' : '');
       $('status').className = 'status ' + kind;
+      if (undo) $('status').querySelector('.status-undo').addEventListener('click', async () => {
+        if (await undoChange(undo)) setStatus('');
+      });
     }
 
     function newClientId() {
@@ -215,14 +341,22 @@
     // ===== State =====
     let menu = [];
     let pendingItems = [];  // added from the POS, waiting for the owner
+    let addons = [];        // extras and requests the owner set up ("Extra shot", "No onions")
+    let discounts = [];     // e.g. Senior Citizen 20%
     let taxRate = 0;
-    const cart = new Map(); // menu item id -> quantity
+    // The order being rung up: one line per item and choice of add-ons and note.
+    // { key, menuItemId, qty, addons: [add-on ids], note, orderItemId (the receipt line, while editing) }
+    let cart = [];
+    let lineKey = 0;
+    let tableChoice = null;    // { tableId, mode, guests, vip, repeat, label } for dine-in; null = take-out
+    let discountChoice = null; // { id, ref, holder }
     let tenderedCents = 0;
     let activeCategory = 'All';
     let availabilityMode = false; // tapping an item flips it between available and unavailable
     const UNAVAILABLE = 'Unavailable'; // extra category chip listing everything marked unavailable
-    let editing = null;     // { order, savedCart } while changing an existing receipt
+    let editing = null;     // { order, saved } while changing an existing receipt
     let today = null;       // /api/pos/today
+    let floor = readSaved(FLOOR_KEY, null); // /api/floor: tables and who's sitting at them
     let receiptInfo = { name: 'Café Ambiente', header: [], footer: [] }; // from the server, with the menu (each till has its own)
     let cashierName = null; // set when signed in with their own Face ID / fingerprint
 
@@ -235,8 +369,9 @@
     function showView(view) {
       document.body.dataset.view = view;
       for (const tab of document.querySelectorAll('.view-tab')) tab.classList.toggle('active', tab.dataset.view === view);
-      for (const name of ['menu', 'receipts', 'today']) $(`view-${name}`).hidden = name !== view;
-      if (view !== 'menu') loadToday();
+      for (const name of ['menu', 'tables', 'receipts', 'today']) $(`view-${name}`).hidden = name !== view;
+      if (view === 'tables') loadFloor();
+      else if (view !== 'menu') loadToday();
     }
     document.querySelector('.views').addEventListener('click', (e) => {
       const tab = e.target.closest('[data-view]');
@@ -291,16 +426,20 @@
       if (availabilityMode) setAvailable(item, !item.available);
       else if (!item.available && !onReceipt(item.id)) {
         if (confirm(`${item.name} is marked unavailable. Make it available again?`)) setAvailable(item, true);
-      } else changeQty(item.id, 1);
+      } else addItem(item.id);
     });
 
     // ===== Availability: mark items unavailable (sold out) and back =====
     async function setAvailable(item, available) {
       try {
-        await api(`/api/menu/${item.id}/availability`, { method: 'POST', body: { available } });
+        const { undo } = await api(`/api/menu/${item.id}/availability`, { method: 'POST', body: { available } });
         item.available = available ? 1 : 0;
-        showToast(`${item.name} is now ${available ? 'available' : 'unavailable'}`);
-        if (!available && !editing && cart.delete(item.id)) renderCart();
+        showToast(`${item.name} is now ${available ? 'available' : 'unavailable'}`, undo);
+        if (!available && !editing) {
+          const before = cart.length;
+          cart = cart.filter((l) => l.menuItemId !== item.id);
+          if (cart.length !== before) renderCart();
+        }
         renderMenu();
       } catch (err) {
         showToast(err.status ? err.message : 'No connection. Availability can only be changed online.');
@@ -309,64 +448,140 @@
 
     function setAvailabilityMode(on) {
       availabilityMode = on;
-      $('availability').textContent = on ? 'Done' : 'Availability';
-      $('availability').classList.toggle('primary', on);
-      $('availability').setAttribute('aria-pressed', String(on));
       $('avail-hint').hidden = !on;
+      if (on) showView('menu');
       renderMenu();
     }
-    $('availability').addEventListener('click', () => setAvailabilityMode(!availabilityMode));
+    $('availability').addEventListener('click', () => setAvailabilityMode(true));
+    $('avail-done').addEventListener('click', () => setAvailabilityMode(false));
+
+    // ===== The ⋯ menu: things done now and then =====
+    function toggleMore(open) {
+      $('more-menu').hidden = !open;
+      $('more-btn').setAttribute('aria-expanded', String(open));
+    }
+    $('more-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleMore($('more-menu').hidden);
+    });
+    $('more-menu').addEventListener('click', () => toggleMore(false));
+    document.addEventListener('click', (e) => { if (!e.target.closest('.more')) toggleMore(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') toggleMore(false); });
 
     // While editing a receipt, items already on it can still be changed even if now unavailable.
     const onReceipt = (id) => !!editing?.order.items.some((i) => i.menu_item_id === id);
 
-    // Name and price for a cart line. While editing, items already on the
-    // receipt keep the price they were sold at (the server does the same).
-    function itemInfo(id) {
-      const original = editing?.order.items.find((i) => i.menu_item_id === id);
-      if (original) return { id, name: original.name, price_cents: original.unit_price_cents };
-      return menu.find((m) => m.id === id);
+    // ===== Order lines =====
+    const newLine = (menuItemId, extra = {}) => ({ key: ++lineKey, menuItemId, qty: 1, addons: [], note: null, orderItemId: null, ...extra });
+    const isPlain = (l) => l.addons.length === 0 && !l.note;
+    const addonsFor = (item) => addons.filter((a) => a.categories.length === 0 || a.categories.includes(item?.category));
+
+    // Name, price per unit (with add-ons) and add-ons of a line. While editing, lines already on the
+    // receipt keep what they were sold at (the server does the same).
+    function lineInfo(line) {
+      const original = line.orderItemId && editing?.order.items.find((i) => i.id === line.orderItemId);
+      if (original) return { name: original.name, unit: original.unit_price_cents, addons: original.addons, item: menu.find((m) => m.id === line.menuItemId) };
+      const item = menu.find((m) => m.id === line.menuItemId);
+      if (!item) return null;
+      const chosen = line.addons.map((id) => addons.find((a) => a.id === id)).filter(Boolean);
+      return { name: item.name, unit: item.price_cents + chosen.reduce((n, a) => n + a.price_cents, 0), addons: chosen, item };
     }
 
-    // ===== Cart and payment =====
-    function changeQty(id, delta) {
-      const item = menu.find((m) => m.id === id);
-      if (delta > 0 && item && !item.available && !onReceipt(id)) {
-        return showToast(`${item.name} is marked unavailable`);
-      }
-      const qty = (cart.get(id) || 0) + delta;
-      if (qty > 0) cart.set(id, qty);
-      else cart.delete(id);
+    function addItem(menuItemId) {
+      const line = cart.find((l) => l.menuItemId === menuItemId && isPlain(l) && !l.orderItemId) ??
+        cart.find((l) => l.menuItemId === menuItemId && isPlain(l));
+      if (line) line.qty++;
+      else cart.push(newLine(menuItemId));
       setStatus('');
       renderCart();
     }
 
-    function cartTotals() {
-      const lines = [...cart].map(([id, qty]) => ({ item: itemInfo(id), qty })).filter((l) => l.item);
-      const subtotal = lines.reduce((sum, { item, qty }) => sum + item.price_cents * qty, 0);
-      const tax = Math.round(subtotal * taxRate); // same rounding as the server
-      return { lines, subtotal, tax, total: subtotal + tax };
+    function changeLineQty(key, delta) {
+      const line = cart.find((l) => l.key === key);
+      if (!line) return;
+      const item = menu.find((m) => m.id === line.menuItemId);
+      if (delta > 0 && item && !item.available && !onReceipt(item.id)) return showToast(`${item.name} is marked unavailable`);
+      line.qty += delta;
+      if (line.qty <= 0) cart = cart.filter((l) => l !== line);
+      setStatus('');
+      renderCart();
     }
 
+    // Lines that end up identical (same item, add-ons and note) become one.
+    function mergeLines() {
+      const merged = [];
+      for (const line of cart) {
+        const twin = merged.find((m) => m.menuItemId === line.menuItemId && m.note === line.note &&
+          m.orderItemId === line.orderItemId && m.addons.join() === line.addons.join());
+        if (twin) twin.qty += line.qty;
+        else merged.push(line);
+      }
+      cart = merged;
+    }
+
+    // ===== Discount =====
+    // The discount on the order now: from the owner's list, or the one already on the receipt being edited.
+    function currentDiscount() {
+      if (!discountChoice) return null;
+      const d = discounts.find((x) => x.id === discountChoice.id);
+      if (d) return { ...d, ...discountChoice };
+      if (editing && editing.order.discount_id === discountChoice.id) {
+        return { name: editing.order.discount_name, percent: editing.order.discount_percent, ...discountChoice };
+      }
+      return null;
+    }
+
+    function cartTotals() {
+      const lines = cart.map((line) => ({ line, info: lineInfo(line) })).filter((l) => l.info);
+      const subtotal = lines.reduce((sum, { line, info }) => sum + info.unit * line.qty, 0);
+      const percent = currentDiscount()?.percent ?? 0;
+      const discount = Math.round((subtotal * percent) / 100); // same rounding as the server
+      const tax = Math.round((subtotal - discount) * taxRate);
+      return { lines, subtotal, discount, tax, total: subtotal - discount + tax };
+    }
+
+    // ===== Cart and payment =====
+    const tableName = (id) => floor?.tables.find((t) => t.id === id)?.name ?? 'Table';
+
     function renderCart() {
-      const { lines, subtotal, tax, total } = cartTotals();
+      const { lines, subtotal, discount, tax, total } = cartTotals();
       $('cart-lines').innerHTML = lines.length
-        ? lines.map(({ item, qty }) => `
+        ? lines.map(({ line, info }) => {
+            const extras = [info.addons.length ? `+ ${esc(addonText(info.addons))}` : '', line.note ? `“${esc(line.note)}”` : ''].filter(Boolean);
+            return `
             <li class="cart-line">
-              <span class="line-name">${esc(item.name)}</span>
-              <span class="line-total">${money(item.price_cents * qty)}</span>
               <span class="qty">
-                <button data-id="${item.id}" data-delta="-1" aria-label="Remove one ${esc(item.name)}">−</button>
-                <span>${qty}</span>
-                <button data-id="${item.id}" data-delta="1" aria-label="Add one ${esc(item.name)}">+</button>
+                <button data-key="${line.key}" data-delta="-1" aria-label="Remove one ${esc(info.name)}">−</button>
+                <span>${line.qty}</span>
+                <button data-key="${line.key}" data-delta="1" aria-label="Add one ${esc(info.name)}">+</button>
               </span>
-            </li>`).join('')
+              <button class="line-name" data-line="${line.key}" aria-label="Add-ons and note for ${esc(info.name)}">
+                ${esc(info.name)}
+                ${extras.length ? `<small class="line-extras">${extras.join(' · ')}</small>` : `<small class="line-add">${addonsFor(info.item).length ? 'Add-ons / note' : 'Note'}</small>`}
+              </button>
+              <span class="line-total">${money(info.unit * line.qty)}</span>
+            </li>`;
+          }).join('')
         : `<li class="cart-empty"><span class="logo mark" aria-hidden="true"></span>${editing ? 'Every item removed – use Void instead' : 'No items yet'}</li>`;
 
+      const d = currentDiscount();
       $('subtotal').textContent = money(subtotal);
+      $('discount-label').textContent = d ? `${d.name} ${d.percent}%` : 'Discount';
+      $('discount-amount').textContent = `− ${money(discount)}`;
       $('tax').textContent = money(tax);
       $('total').textContent = money(total);
       document.querySelectorAll('.tax-row').forEach((el) => (el.hidden = taxRate === 0));
+      document.querySelectorAll('.disc-row').forEach((el) => (el.hidden = !d));
+      document.querySelectorAll('.sub-row').forEach((el) => (el.hidden = taxRate === 0 && !d));
+
+      $('discount-choice').textContent = d ? `${d.name}${d.ref ? ` · ${d.ref}` : ''}` : 'None';
+      $('pick-discount').classList.toggle('set', !!d);
+      $('pick-discount').hidden = !discounts.length && !d;
+      $('table-choice').textContent = tableChoice
+        ? `${tableName(tableChoice.tableId)}${tableChoice.mode === 'join' && partyAt(tableChoice.tableId) ? ' · same party' : ` · ${tableChoice.guests} guest${tableChoice.guests === 1 ? '' : 's'}`}${tableChoice.vip ? ' · VIP' : ''}`
+        : 'Take-out';
+      $('pick-table').classList.toggle('set', !!tableChoice);
+      $('pick-table').hidden = !!editing || !floor?.tables.some((t) => t.kind === 'table');
 
       $('cart-title').textContent = editing ? `Editing #${label(editing.order)}` : 'Order';
       $('edit-banner').hidden = !editing;
@@ -376,7 +591,7 @@
 
       if (editing) {
         const diff = total - editing.order.total_cents;
-        $('edit-banner').textContent = `Was ${money(editing.order.total_cents)} · paid ${timeOf(editing.order.created_at)}`;
+        $('edit-banner').textContent = `Was ${money(editing.order.total_cents)} · paid ${timeOf(editing.order.created_at)}${editing.order.table ? ` · ${editing.order.table.name}` : ''}`;
         $('diff-label').textContent = diff > 0 ? 'Collect from customer' : diff < 0 ? 'Give back to customer' : 'Total unchanged';
         $('diff').textContent = diff ? money(Math.abs(diff)) : '';
         $('save-edit').disabled = lines.length === 0;
@@ -394,23 +609,31 @@
 
     $('cart-lines').addEventListener('click', (e) => {
       const button = e.target.closest('[data-delta]');
-      if (button) changeQty(Number(button.dataset.id), Number(button.dataset.delta));
+      if (button) return changeLineQty(Number(button.dataset.key), Number(button.dataset.delta));
+      const name = e.target.closest('[data-line]');
+      if (name) openLine(Number(name.dataset.line));
     });
     $('clear').addEventListener('click', () => {
-      cart.clear();
+      cart = [];
       tenderedCents = 0;
+      tableChoice = null;
+      discountChoice = null;
       setStatus('');
       renderCart();
     });
 
     // Quick cash: each tap adds that bill or coin to the cash received.
+    // Quick cash: the bills customers hand over (coins can be typed), the exact amount, or start again.
+    const QUICK_BILLS = [20, 50, 100, 200, 500, 1000];
     $('quick-cash').innerHTML =
-      [...DENOMINATIONS].reverse().map((d) => `<button class="cash-btn" data-add="${d * 100}">₱${d.toLocaleString('en-PH')}</button>`).join('') +
-      '<button class="cash-btn exact" data-exact>Exact</button>';
+      '<button class="cash-btn exact" data-exact>Exact</button>' +
+      QUICK_BILLS.map((d) => `<button class="cash-btn" data-add="${d * 100}">₱${d.toLocaleString('en-PH')}</button>`).join('') +
+      '<button class="cash-btn clear" data-clear>Clear</button>';
     $('quick-cash').addEventListener('click', (e) => {
       const button = e.target.closest('button');
       if (!button) return;
-      tenderedCents = button.hasAttribute('data-exact') ? cartTotals().total : tenderedCents + Number(button.dataset.add);
+      tenderedCents = button.hasAttribute('data-exact') ? cartTotals().total
+        : button.hasAttribute('data-clear') ? 0 : tenderedCents + Number(button.dataset.add);
       renderCart();
     });
     $('tendered').addEventListener('input', () => {
@@ -419,8 +642,116 @@
       renderCart();
     });
     $('tendered').addEventListener('blur', renderCart);
-    $('reset-tender').addEventListener('click', () => {
-      tenderedCents = 0;
+
+    // ===== Add-ons and note for one line =====
+    let lineEdit = null; // { key, addons: Set, qty }
+    const lineForm = $('line-form');
+
+    function openLine(key) {
+      const line = cart.find((l) => l.key === key);
+      const info = line && lineInfo(line);
+      if (!info) return;
+      // Add-ons already on a receipt line stay offered even if the owner has switched them off since.
+      const offered = [...addonsFor(info.item)];
+      for (const a of info.addons) if (!offered.some((o) => o.id === a.id)) offered.push(a);
+      lineEdit = { key, addons: new Set(line.addons), qty: line.qty, offered };
+      $('line-title').textContent = info.name;
+      $('line-addons-block').hidden = offered.length === 0;
+      lineForm.note.value = line.note ?? '';
+      $('line-error').textContent = '';
+      renderLineDialog();
+      $('line-dialog').showModal();
+    }
+
+    function renderLineDialog() {
+      const line = cart.find((l) => l.key === lineEdit.key);
+      const base = line.orderItemId
+        ? lineInfo(line).unit - lineInfo(line).addons.reduce((n, a) => n + a.price_cents, 0)
+        : menu.find((m) => m.id === line.menuItemId)?.price_cents ?? 0;
+      const extra = [...lineEdit.addons].reduce((n, id) => n + (lineEdit.offered.find((a) => a.id === id)?.price_cents ?? 0), 0);
+      $('line-addons').innerHTML = lineEdit.offered.map((a) => `
+        <button type="button" class="choice-chip${lineEdit.addons.has(a.id) ? ' on' : ''}" data-addon="${a.id}" aria-pressed="${lineEdit.addons.has(a.id)}">
+          ${esc(a.name)} <small>${a.price_cents ? `+${money(a.price_cents)}` : 'free'}</small>
+        </button>`).join('');
+      $('line-qty-value').textContent = lineEdit.qty;
+      $('line-price').textContent = `${money(base + extra)} each · ${money((base + extra) * lineEdit.qty)} for ${lineEdit.qty}`;
+    }
+
+    $('line-addons').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-addon]');
+      if (!chip) return;
+      const id = Number(chip.dataset.addon);
+      if (lineEdit.addons.has(id)) lineEdit.addons.delete(id);
+      else lineEdit.addons.add(id);
+      renderLineDialog();
+    });
+    lineForm.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-line-qty]');
+      if (!b) return;
+      lineEdit.qty = Math.max(1, Math.min(99, lineEdit.qty + Number(b.dataset.lineQty)));
+      renderLineDialog();
+    });
+    $('line-remove').addEventListener('click', () => {
+      cart = cart.filter((l) => l.key !== lineEdit.key);
+      $('line-dialog').close();
+      renderCart();
+    });
+    lineForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const line = cart.find((l) => l.key === lineEdit.key);
+      const chosen = [...lineEdit.addons].sort((a, b) => a - b);
+      // Different add-ons on a receipt line make it a new line at today's prices.
+      if (line.orderItemId && chosen.join() !== line.addons.join()) line.orderItemId = null;
+      line.addons = chosen;
+      line.note = lineForm.note.value.trim() || null;
+      line.qty = lineEdit.qty;
+      mergeLines();
+      $('line-dialog').close();
+      renderCart();
+    });
+
+    // ===== Discount picker =====
+    const discountForm = $('discount-form');
+    let discountPick = null;
+
+    $('pick-discount').addEventListener('click', () => {
+      discountPick = discountChoice?.id ?? null;
+      discountForm.ref.value = discountChoice?.ref ?? '';
+      discountForm.holder.value = discountChoice?.holder ?? '';
+      $('discount-error').textContent = '';
+      renderDiscountDialog();
+      $('discount-dialog').showModal();
+    });
+
+    function renderDiscountDialog() {
+      const options = [...discounts];
+      const kept = currentDiscount();
+      if (kept && !options.some((d) => d.id === kept.id)) options.push({ id: kept.id, name: kept.name, percent: kept.percent, needs_id: !!kept.ref });
+      $('discount-options').innerHTML = [{ id: null, name: 'No discount' }, ...options].map((d) => `
+        <button type="button" class="choice-row${discountPick === d.id ? ' on' : ''}" data-discount="${d.id ?? ''}" aria-pressed="${discountPick === d.id}">
+          <strong>${esc(d.name)}</strong>${d.id ? `<span>${d.percent}% off${d.needs_id ? ' · needs ID' : ''}</span>` : ''}
+        </button>`).join('');
+      const needsId = options.find((d) => d.id === discountPick)?.needs_id;
+      $('discount-id-fields').hidden = !needsId;
+    }
+    $('discount-options').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-discount]');
+      if (!b) return;
+      discountPick = b.dataset.discount ? Number(b.dataset.discount) : null;
+      renderDiscountDialog();
+      if (!$('discount-id-fields').hidden) discountForm.ref.focus();
+    });
+    discountForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (discountPick === null) {
+        discountChoice = null;
+      } else {
+        const ref = discountForm.ref.value.trim();
+        const holder = discountForm.holder.value.trim();
+        if (!$('discount-id-fields').hidden && (!ref || !holder)) return ($('discount-error').textContent = 'Enter the ID number and the name on the ID.');
+        discountChoice = { id: discountPick, ref: ref || null, holder: holder || null };
+      }
+      $('discount-dialog').close();
       renderCart();
     });
 
@@ -437,31 +768,44 @@
     const isConnectionProblem = (err) => !err.status || err.status >= 500;
 
     $('complete').addEventListener('click', async () => {
-      const { total } = cartTotals();
-      if (cart.size === 0 || tenderedCents < total) return;
+      const { lines, subtotal, discount, tax, total } = cartTotals();
+      if (cart.length === 0 || tenderedCents < total) return;
       const order = {
         clientId: newClientId(),
         station: STATION,
         createdAt: new Date().toISOString(),
         cashTenderedCents: tenderedCents,
-        items: [...cart].map(([menuItemId, qty]) => ({ menuItemId, qty })),
+        items: cart.map((l) => ({ menuItemId: l.menuItemId, qty: l.qty, addons: l.addons, note: l.note })),
+        discount: discountChoice,
+        table: tableChoice,
       };
       const change = tenderedCents - total;
       // What the printed receipt shows if the sale has to be saved offline.
-      const { lines, subtotal, tax } = cartTotals();
+      const d = currentDiscount();
       const draft = {
         receipt_no: null, station: STATION, created_at: order.createdAt, subtotal_cents: subtotal, tax_cents: tax, total_cents: total,
+        discount_cents: discount, discount_name: d?.name ?? null, discount_percent: d?.percent ?? null, discount_ref: d?.ref ?? null, discount_holder: d?.holder ?? null,
         cash_tendered_cents: tenderedCents, change_cents: change, staff_name: cashierName,
-        items: lines.map(({ item, qty }) => ({ name: item.name, qty, unit_price_cents: item.price_cents })),
+        table: tableChoice ? { name: tableName(tableChoice.tableId), guests: tableChoice.guests } : null,
+        items: lines.map(({ line, info }) => ({ name: info.name, qty: line.qty, unit_price_cents: info.unit, addons: info.addons, note: line.note })),
       };
-      cart.clear();
+      const seated = !!tableChoice;
+      const saved = { cart, tenderedCents, tableChoice, discountChoice };
+      cart = [];
       tenderedCents = 0;
+      tableChoice = null;
+      discountChoice = null;
       renderCart(); // also disables the button, so a double tap can't send twice
       setStatus('Sending…');
+      $('seat-last').hidden = true;
       try {
-        const saved = await api('/api/orders', { method: 'POST', body: order });
-        setStatus(`Receipt #${label(saved)} · Change ${money(saved.change_cents ?? change)}`, 'ok big');
-        offerPrint(saved, printer.auto);
+        const sale = await api('/api/orders', { method: 'POST', body: order });
+        setStatus(`Receipt #${label(sale)} · Change ${money(sale.change_cents ?? change)}${sale.table ? ` · ${sale.table.name}` : ''}`, 'ok big', sale.undo);
+        offerPrint(sale, printer.auto);
+        lastSale = sale;
+        $('seat-last').hidden = false;
+        $('seat-last').textContent = seated ? 'Change table' : 'Seat at a table';
+        if (!seated && printer.askTable && floor?.tables.some((t) => t.kind === 'table')) seatOrder(sale);
       } catch (err) {
         if (isConnectionProblem(err)) {
           pending.push(order);
@@ -470,8 +814,7 @@
           setStatus(`Change ${money(change)} · No connection – sale saved. Tell the kitchen this order directly.`, 'warn');
           offerPrint({ ...draft, offline: true }, printer.auto);
         } else {
-          for (const { menuItemId, qty } of order.items) cart.set(menuItemId, qty); // put the order back
-          tenderedCents = order.cashTenderedCents;
+          ({ cart, tenderedCents, tableChoice, discountChoice } = saved); // put the order back
           renderCart();
           setStatus(`Not sent: ${err.message}`, 'error');
         }
@@ -502,11 +845,403 @@
     window.addEventListener('online', sendPending);
     setInterval(sendPending, 20000);
 
+    // ===== Table picker =====
+    // One dialog for every "which table?": before a sale, after it, for a receipt, and moving a party.
+    // onPick(choice) gets { tableId, mode, guests, vip, repeat, label }, or null for take-out.
+    let seatPick = null; // { options, tableId, party }
+    const seatForm = $('seat-form');
+    const partyAt = (tableId) => floor?.parties.find((p) => p.table_id === tableId) ?? null;
+
+    function partyFields(prefix, party) {
+      return `
+        <div class="guests-row">
+          <span>Guests</span>
+          <span class="qty">
+            <button type="button" data-guests="-1" aria-label="One guest less">−</button>
+            <span data-guests-value>${party.guests}</span>
+            <button type="button" data-guests="1" aria-label="One guest more">+</button>
+          </span>
+        </div>
+        <div class="tag-row">
+          <label class="check"><input type="checkbox" name="${prefix}vip"${party.vip ? ' checked' : ''}> VIP</label>
+          <label class="check"><input type="checkbox" name="${prefix}repeat"${party.repeat ? ' checked' : ''}> Repeat customer</label>
+        </div>
+        <label>Name for the party <small>(optional)</small><input name="${prefix}label" maxlength="40" autocomplete="off" value="${esc(party.label ?? '')}" placeholder="e.g. Santos"></label>`;
+    }
+    // Reads the party fields back. Guests are kept on the form element as they're changed with + / −.
+    function readPartyFields(form, prefix) {
+      return {
+        guests: Number(form.querySelector('[data-guests-value]').textContent),
+        vip: form.elements[`${prefix}vip`].checked,
+        repeat: form.elements[`${prefix}repeat`].checked,
+        label: form.elements[`${prefix}label`].value.trim() || null,
+      };
+    }
+    // + / − guests on any form with party fields.
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-guests]');
+      if (!b) return;
+      const value = b.closest('form, .panel-form').querySelector('[data-guests-value]');
+      value.textContent = Math.max(1, Math.min(40, Number(value.textContent) + Number(b.dataset.guests)));
+    });
+
+    function openSeatPicker(options) {
+      seatPick = { options, tableId: options.current ?? null };
+      $('seat-title').textContent = options.title ?? 'Where are they sitting?';
+      $('seat-hint').textContent = options.hint ?? 'Tap their table.';
+      $('seat-takeout').hidden = !options.allowTakeout;
+      $('seat-error').textContent = '';
+      renderSeatPicker();
+      $('seat-dialog').showModal();
+      loadFloor().then(() => $('seat-dialog').open && renderSeatPicker(true));
+    }
+
+    function renderSeatPicker(keepFields = false) {
+      const { options, tableId } = seatPick;
+      $('pick-map').innerHTML = floorSvg(floor ?? { tables: [] }, (t) => {
+        const party = partyAt(t.id);
+        const blocked = options.freeOnly && party && party.id !== options.partyId;
+        return {
+          cls: [party ? 'busy' : '', party?.vip ? 'vip' : '', t.id === tableId ? 'selected' : '', blocked ? 'disabled' : ''].join(' '),
+          line: party ? `${party.guests} · ${minutesText(party.arrived_at)}` : `${t.seats} seats`,
+          label: `${t.name}, ${party ? `${party.guests} guests seated` : 'free'}`,
+        };
+      });
+      const table = floor?.tables.find((t) => t.id === tableId);
+      $('seat-details').hidden = !table || options.freeOnly;
+      $('seat-ok').disabled = !table;
+      $('seat-ok').textContent = table ? `${options.verb ?? 'Seat at'} ${table.name}` : 'Choose a table';
+      if (!table || options.freeOnly) return;
+      const party = partyAt(table.id);
+      $('seat-occupied').hidden = !party;
+      $('seat-mode').hidden = !party;
+      if (party) {
+        $('seat-occupied').textContent = `${party.guests} guest${party.guests === 1 ? '' : 's'}${party.label ? ` (${party.label})` : ''} here since ${timeOf(party.arrived_at)} · ${money(party.spent_cents)} so far`;
+      }
+      if (!keepFields) {
+        if (!party) seatForm.mode.value = 'join';
+        const preset = options.party ?? {};
+        $('seat-party').innerHTML = partyFields('p-', { guests: preset.guests ?? table.seats, vip: preset.vip, repeat: preset.repeat, label: preset.label });
+      }
+      $('seat-party').hidden = !!party && seatForm.mode.value === 'join';
+    }
+
+    $('pick-map').addEventListener('click', (e) => {
+      const g = e.target.closest('.fl-table');
+      if (!g || g.classList.contains('disabled')) return;
+      seatPick.tableId = Number(g.dataset.id);
+      $('seat-error').textContent = '';
+      renderSeatPicker();
+    });
+    $('pick-map').addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.fl-table')) {
+        e.preventDefault();
+        e.target.closest('.fl-table').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      }
+    });
+    $('seat-mode').addEventListener('change', () => renderSeatPicker(true));
+    $('seat-takeout').addEventListener('click', async () => {
+      if (await seatPick.options.onPick(null)) $('seat-dialog').close();
+    });
+    seatForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const { tableId, options } = seatPick;
+      if (!tableId) return;
+      const party = partyAt(tableId);
+      const mode = party && !options.freeOnly ? seatForm.mode.value : 'new';
+      const choice = { tableId, mode, ...(mode === 'new' && !options.freeOnly ? readPartyFields(seatForm, 'p-') : {}) };
+      $('seat-ok').disabled = true;
+      try {
+        if (await options.onPick(choice)) $('seat-dialog').close();
+      } catch (err) {
+        $('seat-error').textContent = err.status ? err.message : 'No connection. Tables can only be changed online.';
+      } finally {
+        $('seat-ok').disabled = false;
+      }
+    });
+
+    // Before the sale: choose the table in the order panel. Sent with the sale, so it works offline too.
+    $('pick-table').addEventListener('click', () => openSeatPicker({
+      title: 'Table for this order',
+      allowTakeout: true,
+      current: tableChoice?.tableId,
+      party: tableChoice,
+      onPick: (choice) => {
+        tableChoice = choice;
+        renderCart();
+        return true;
+      },
+    }));
+
+    // After the sale (or from the receipts list): put that receipt at a table.
+    let lastSale = null;
+    function seatOrder(order) {
+      openSeatPicker({
+        title: `Receipt #${label(order)}: where are they sitting?`,
+        hint: 'Tap their table, or choose Take-out.',
+        allowTakeout: true,
+        current: order.table?.table_id,
+        onPick: async (choice) => {
+          if (!choice && !order.table) return true;
+          const { order: updated, undo } = await api(`/api/orders/${order.id}/seat`, { method: 'POST', body: choice ?? { tableId: null } });
+          if (lastSale?.id === updated.id) lastSale = updated;
+          if (undo) showToast(updated.table ? `#${label(updated)} seated at ${updated.table.name}` : `#${label(updated)} is take-out`, undo);
+          loadFloor();
+          loadToday();
+          return true;
+        },
+      });
+    }
+    $('seat-last').addEventListener('click', () => lastSale && seatOrder(lastSale));
+
+    // ===== Tables screen =====
+    let selectedTable = null;
+    let panelMode = null; // null | 'edit'
+
+    async function loadFloor() {
+      try {
+        floor = await api('/api/floor');
+        save(FLOOR_KEY, { ...floor, parties: [] }); // the layout, for choosing a table offline
+      } catch {}
+      renderTables();
+      renderCart();
+      if ($('seat-dialog').open) renderSeatPicker(true);
+    }
+
+    // Orders still in the kitchen, and ones it finished in the last 15 minutes (to serve).
+    const cooking = (party) => party.orders.some((o) => o.status === 'paid' && ['new', 'preparing'].includes(o.kitchen_status));
+    const justReady = (party) => party.orders.some((o) => o.status === 'paid' && o.kitchen_status === 'ready' && Date.now() - new Date(o.kitchen_ready_at) < 15 * 60_000);
+
+    function renderTables() {
+      if (!floor) return;
+      const busy = floor.parties.length;
+      $('tables-count').hidden = !busy;
+      $('tables-count').textContent = busy;
+      if ($('view-tables').hidden) return;
+      $('floor-map').innerHTML = floorSvg(floor, (t) => {
+        const party = partyAt(t.id);
+        return {
+          cls: [party ? 'busy' : '', party?.vip ? 'vip' : '', party && cooking(party) ? 'cooking' : party && justReady(party) ? 'ready' : '',
+            t.id === selectedTable ? 'selected' : ''].join(' '),
+          line: party ? `${party.guests} · ${minutesText(party.arrived_at)}` : `${t.seats} seats`,
+          label: `${t.name}, ${party ? `${party.guests} guests, seated ${minutesText(party.arrived_at)}` : 'free'}`,
+        };
+      });
+      renderTablePanel();
+    }
+
+    function renderTablePanel() {
+      const panel = $('table-panel');
+      const table = floor.tables.find((t) => t.id === selectedTable && t.kind === 'table');
+      if (!table) {
+        const parties = [...floor.parties].sort((a, b) => a.arrived_at.localeCompare(b.arrived_at));
+        const guests = parties.reduce((n, p) => n + p.guests, 0);
+        panel.innerHTML = `
+          <h2>Seated now</h2>
+          <p class="hint">${parties.length ? `${parties.length} table${parties.length === 1 ? '' : 's'} · ${guests} guest${guests === 1 ? '' : 's'}` : 'Every table is free.'} Tap a table on the map.</p>
+          <ul class="party-list">${parties.map((p) => `
+            <li><button data-select="${p.table_id}">
+              <strong>${esc(tableName(p.table_id))}</strong>
+              <span>${p.guests} guest${p.guests === 1 ? '' : 's'}${p.vip ? ' · VIP' : ''}${p.repeat_customer ? ' · repeat' : ''}${p.label ? ` · ${esc(p.label)}` : ''}</span>
+              <span class="muted">${timeOf(p.arrived_at)} · ${minutesText(p.arrived_at)} · ${money(p.spent_cents)}</span>
+              ${cooking(p) ? '<span class="pill preparing">in the kitchen</span>' : justReady(p) ? '<span class="pill ready">ready to serve</span>' : ''}
+            </button></li>`).join('')}</ul>`;
+        return;
+      }
+      const party = partyAt(table.id);
+      if (!party) {
+        panel.innerHTML = `
+          <div class="panel-head"><h2>${esc(table.name)}</h2><span class="pill">${table.seats} seats · free</span><button class="link" data-select="">Close</button></div>
+          <form class="panel-form" id="walkin-form">
+            <h3 class="sheet-sub">Seat guests here</h3>
+            ${partyFields('w-', { guests: table.seats })}
+            <div class="panel-actions">
+              <button type="button" class="btn" data-order-free>Take their order</button>
+              <button type="submit" class="btn primary">Seat now</button>
+            </div>
+          </form>`;
+        return;
+      }
+      if (panelMode === 'edit') {
+        panel.innerHTML = `
+          <div class="panel-head"><h2>${esc(table.name)}</h2><button class="link" data-panel="">Cancel</button></div>
+          <form class="panel-form" id="party-form">
+            ${partyFields('e-', { guests: party.guests, vip: party.vip, repeat: party.repeat_customer, label: party.label })}
+            <label>Arrived at <input type="time" name="arrived" value="${new Date(party.arrived_at).toTimeString().slice(0, 5)}"></label>
+            <div class="panel-actions"><button type="submit" class="btn primary">Save</button></div>
+          </form>`;
+        return;
+      }
+      const paid = party.orders.filter((o) => o.status === 'paid');
+      panel.innerHTML = `
+        <div class="panel-head">
+          <h2>${esc(table.name)}</h2>
+          ${party.vip ? '<span class="pill vip">VIP</span>' : ''}${party.repeat_customer ? '<span class="pill">Repeat customer</span>' : ''}
+          <button class="link" data-select="">Close</button>
+        </div>
+        ${party.label ? `<p class="party-name">${esc(party.label)}</p>` : ''}
+        <dl class="facts">
+          <dt>Guests</dt><dd>${party.guests} <small>of ${table.seats} seats</small></dd>
+          <dt>Arrived</dt><dd>${timeOf(party.arrived_at)}</dd>
+          <dt>First order</dt><dd>${paid[0] ? timeOf(paid[0].created_at) : '–'}</dd>
+          <dt>Seated for</dt><dd>${minutesText(party.arrived_at)}</dd>
+          <dt>Spent</dt><dd>${money(party.spent_cents)}</dd>
+        </dl>
+        <h3 class="sheet-sub">Orders</h3>
+        <ul class="party-orders">${party.orders.map((o) => `
+          <li class="${o.status === 'voided' ? 'voided' : ''}">
+            <div><strong>#${esc(label(o))}</strong> <span class="muted">${timeOf(o.created_at)}</span>
+              ${o.status === 'voided' ? '<span class="pill void">voided</span>' : ['new', 'preparing', 'ready'].includes(o.kitchen_status) ? `<span class="pill ${o.kitchen_status}">${o.kitchen_status === 'ready' ? 'ready' : 'in the kitchen'}</span>` : ''}
+              <span class="rc-total">${money(o.total_cents)}</span></div>
+            <div class="rc-items">${o.items.map((i) => `${i.qty}× ${esc(i.name)}${i.addons.length ? ` (${esc(addonText(i.addons))})` : ''}`).join(' · ')}</div>
+          </li>`).join('') || '<li class="muted">No orders yet</li>'}</ul>
+        <div class="panel-actions wrap">
+          <button class="btn primary" data-order-here>+ Order for ${esc(table.name)}</button>
+          <button class="btn" data-panel="edit">Edit party</button>
+          <button class="btn" data-move>Move table</button>
+          <button class="btn danger-outline" data-leave>Guests left</button>
+        </div>`;
+    }
+
+    $('floor-map').addEventListener('click', (e) => {
+      const g = e.target.closest('.fl-table');
+      if (!g) return;
+      selectedTable = Number(g.dataset.id) === selectedTable ? null : Number(g.dataset.id);
+      panelMode = null;
+      renderTables();
+    });
+    $('floor-map').addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.fl-table')) {
+        e.preventDefault();
+        e.target.closest('.fl-table').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      }
+    });
+
+    $('table-panel').addEventListener('click', async (e) => {
+      const select = e.target.closest('[data-select]');
+      if (select) {
+        selectedTable = select.dataset.select ? Number(select.dataset.select) : null;
+        panelMode = null;
+        return renderTables();
+      }
+      const mode = e.target.closest('[data-panel]');
+      if (mode) {
+        panelMode = mode.dataset.panel || null;
+        return renderTablePanel();
+      }
+      const table = floor.tables.find((t) => t.id === selectedTable);
+      const party = table && partyAt(table.id);
+      if (e.target.closest('[data-order-here]')) {
+        tableChoice = { tableId: table.id, mode: 'join' };
+        showView('menu');
+        renderCart();
+        showToast(`New order for ${table.name}`);
+      } else if (e.target.closest('[data-order-free]')) {
+        tableChoice = { tableId: table.id, mode: 'new', ...readPartyFields($('walkin-form'), 'w-') };
+        showView('menu');
+        renderCart();
+        showToast(`New order for ${table.name}`);
+      } else if (e.target.closest('[data-move]')) {
+        openSeatPicker({
+          title: `Move the guests at ${table.name}`,
+          hint: 'Tap the free table they moved to.',
+          freeOnly: true,
+          partyId: party.id,
+          current: table.id,
+          verb: 'Move to',
+          onPick: async (choice) => {
+            if (choice.tableId === table.id) return true;
+            const { undo } = await api(`/api/seatings/${party.id}`, { method: 'PATCH', body: { tableId: choice.tableId } });
+            selectedTable = choice.tableId;
+            showToast(`Moved to ${tableName(choice.tableId)}`, undo);
+            loadFloor();
+            return true;
+          },
+        });
+      } else if (e.target.closest('[data-leave]')) {
+        openLeave(party, table);
+      }
+    });
+
+    $('table-panel').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target;
+      const submit = form.querySelector('[type=submit]');
+      submit.disabled = true;
+      const table = floor.tables.find((t) => t.id === selectedTable);
+      try {
+        if (form.id === 'walkin-form') {
+          const { undo } = await api('/api/seatings', { method: 'POST', body: { tableId: table.id, ...readPartyFields(form, 'w-') } });
+          showToast(`Seated at ${table.name}`, undo);
+        } else {
+          const party = partyAt(table.id);
+          const [h, m] = form.arrived.value.split(':').map(Number);
+          const arrived = new Date(party.arrived_at);
+          if (Number.isFinite(h)) arrived.setHours(h, m, 0, 0);
+          const { undo } = await api(`/api/seatings/${party.id}`, { method: 'PATCH', body: { ...readPartyFields(form, 'e-'), arrivedAt: arrived.toISOString() } });
+          panelMode = null;
+          showToast(`${table.name} updated`, undo);
+        }
+        loadFloor();
+      } catch (err) {
+        showToast(err.status ? err.message : 'No connection. Tables can only be changed online.');
+        submit.disabled = false;
+      }
+    });
+
+    // ===== Guests leaving, and customer comments =====
+    let leaving = null; // { party, table } or { order }
+    const leaveForm = $('leave-form');
+
+    function openLeave(party, table) {
+      leaving = { party, table };
+      leaveForm.reset();
+      $('leave-error').textContent = '';
+      $('leave-title').textContent = `${table.name}: guests left`;
+      $('leave-summary').textContent = `${party.guests} guest${party.guests === 1 ? '' : 's'} · arrived ${timeOf(party.arrived_at)} · leaving ${timeOf(new Date().toISOString())} (${minutesText(party.arrived_at)}) · spent ${money(party.spent_cents)}`;
+      $('leave-ok').textContent = 'Clear the table';
+      $('leave-dialog').showModal();
+    }
+    function openComment(order) {
+      leaving = { order };
+      leaveForm.reset();
+      $('leave-error').textContent = '';
+      $('leave-title').textContent = `Comment on #${label(order)}`;
+      $('leave-summary').textContent = `${money(order.total_cents)} · ${timeOf(order.created_at)}${order.table ? ` · ${order.table.name}` : ''}`;
+      $('leave-ok').textContent = 'Save comment';
+      $('leave-dialog').showModal();
+    }
+    leaveForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const body = { rating: leaveForm.rating.value ? Number(leaveForm.rating.value) : null, comment: leaveForm.comment.value.trim() || null };
+      if (leaving.order && !body.rating && !body.comment) return ($('leave-error').textContent = 'Give a rating or write their comment.');
+      $('leave-ok').disabled = true;
+      try {
+        if (leaving.party) {
+          const { undo } = await api(`/api/seatings/${leaving.party.id}/leave`, { method: 'POST', body });
+          selectedTable = null;
+          showToast(`${leaving.table.name} is free`, undo);
+          loadFloor();
+        } else {
+          const { undo } = await api('/api/feedback', { method: 'POST', body: { ...body, orderId: leaving.order.id } });
+          showToast('Comment saved for the owner', undo);
+        }
+        $('leave-dialog').close();
+      } catch (err) {
+        $('leave-error').textContent = err.status ? err.message : 'No connection. Try again when the internet is back.';
+      } finally {
+        $('leave-ok').disabled = false;
+      }
+    });
+
     // ===== Receipts: edit and void =====
+    const itemsText = (o) => o.items.map((i) => `${i.qty}× ${esc(i.name)}${i.addons?.length ? ` (${esc(addonText(i.addons))})` : ''}${i.note ? ` “${esc(i.note)}”` : ''}`).join(' · ');
+
     function renderReceipts() {
       const query = $('receipt-search').value.trim().toLowerCase().replace(/^#/, '');
       const orders = (today?.orders ?? []).filter((o) =>
-        !query || String(label(o)).toLowerCase().includes(query) || o.items.some((i) => i.name.toLowerCase().includes(query))
+        !query || String(label(o)).toLowerCase().includes(query) || (o.table?.name ?? '').toLowerCase().includes(query) ||
+        o.items.some((i) => i.name.toLowerCase().includes(query))
       );
       if (!orders.length) {
         $('receipt-list').innerHTML = `<p class="empty">${today?.orders.length ? 'No receipts match' : 'No receipts yet today'}</p>`;
@@ -524,15 +1259,19 @@
             <div class="rc-head">
               <strong>#${label(o)}</strong>
               <span class="rc-time">${timeOf(o.created_at)}</span>
+              ${o.table ? `<span class="pill table-pill">${esc(o.table.name)}</span>` : '<span class="pill">take-out</span>'}
               ${voided ? '<span class="pill void">Voided</span>' : ''}
               ${o.edit_count ? `<span class="pill">Edited${o.edit_count > 1 ? ' ×' + o.edit_count : ''}</span>` : ''}
               <span class="rc-total">${money(o.total_cents)}</span>
             </div>
-            <div class="rc-items">${o.items.map((i) => `${i.qty}× ${esc(i.name)}`).join(' · ')}</div>
+            <div class="rc-items">${itemsText(o)}</div>
+            ${o.discount_cents ? `<div class="rc-meta">${esc(o.discount_name)} −${money(o.discount_cents)}${o.discount_ref ? ` · ID ${esc(o.discount_ref)}` : ''}${o.discount_holder ? ` · ${esc(o.discount_holder)}` : ''}</div>` : ''}
             <div class="rc-foot">
               <span class="rc-meta">${meta}</span>
               <button class="btn small" data-print="${o.id}">Print</button>
               ${voided ? '' : `
+                <button class="btn small" data-seat="${o.id}">Table</button>
+                <button class="btn small" data-comment="${o.id}">Comment</button>
                 <button class="btn small" data-edit="${o.id}">Edit</button>
                 <button class="btn small danger-outline" data-void="${o.id}">Void</button>`}
             </div>
@@ -542,29 +1281,31 @@
     $('receipt-search').addEventListener('input', renderReceipts);
 
     $('receipt-list').addEventListener('click', (e) => {
-      const button = e.target.closest('[data-edit], [data-void], [data-print]');
+      const button = e.target.closest('[data-edit], [data-void], [data-print], [data-seat], [data-comment]');
       if (!button) return;
-      const order = today?.orders.find((o) => o.id === Number(button.dataset.edit ?? button.dataset.void ?? button.dataset.print));
+      const { edit, void: voidId, print, seat, comment } = button.dataset;
+      const order = today?.orders.find((o) => o.id === Number(edit ?? voidId ?? print ?? seat ?? comment));
       if (!order) return;
-      if (button.dataset.print) printReceipt(order, { reprint: true });
-      else if (button.dataset.edit) startEdit(order);
+      if (print) printReceipt(order, { reprint: true });
+      else if (edit) startEdit(order);
+      else if (seat) seatOrder(order);
+      else if (comment) openComment(order);
       else openVoid(order);
     });
 
     function startEdit(order) {
       if (editing) finishEdit();
-      editing = { order, savedCart: { items: new Map(cart), tenderedCents } }; // keep any sale in progress
-      cart.clear();
-      for (const i of order.items) cart.set(i.menu_item_id, (cart.get(i.menu_item_id) ?? 0) + i.qty);
+      editing = { order, saved: { cart, tenderedCents, tableChoice, discountChoice } }; // keep any sale in progress
+      cart = order.items.map((i) => newLine(i.menu_item_id, { qty: i.qty, addons: i.addons.map((a) => a.id), note: i.note, orderItemId: i.id }));
+      discountChoice = order.discount_name ? { id: order.discount_id, ref: order.discount_ref, holder: order.discount_holder } : null;
+      tableChoice = null;
       setStatus('Add or remove items, then save.');
       showView('menu');
       renderCart();
     }
 
     function finishEdit() {
-      cart.clear();
-      for (const [id, qty] of editing.savedCart.items) cart.set(id, qty);
-      tenderedCents = editing.savedCart.tenderedCents;
+      ({ cart, tenderedCents, tableChoice, discountChoice } = editing.saved);
       editing = null;
       renderCart();
     }
@@ -577,16 +1318,19 @@
     $('save-edit').addEventListener('click', async () => {
       $('save-edit').disabled = true;
       try {
-        const { order, differenceCents } = await api(`/api/orders/${editing.order.id}`, {
+        const { order, differenceCents, undo } = await api(`/api/orders/${editing.order.id}`, {
           method: 'PATCH',
-          body: { items: [...cart].map(([menuItemId, qty]) => ({ menuItemId, qty })) },
+          body: {
+            items: cart.map((l) => ({ id: l.orderItemId, menuItemId: l.menuItemId, qty: l.qty, addons: l.addons, note: l.note })),
+            discount: discountChoice,
+          },
         });
         finishEdit();
         const amount = money(Math.abs(differenceCents));
         setStatus(
           differenceCents > 0 ? `Receipt #${label(order)} updated · Collect ${amount} more`
             : differenceCents < 0 ? `Receipt #${label(order)} updated · Give back ${amount}`
-            : `Receipt #${label(order)} updated`, 'ok big');
+            : `Receipt #${label(order)} updated`, 'ok big', undo);
         offerPrint(order, false);
         loadToday();
       } catch (err) {
@@ -618,7 +1362,7 @@
       try {
         const order = await api(`/api/orders/${voiding.id}/void`, { method: 'POST', body: { reason } });
         $('void-dialog').close();
-        showToast(`Receipt #${label(order)} voided · Return ${money(order.total_cents)} to the customer`);
+        showToast(`Receipt #${label(order)} voided · Return ${money(order.total_cents)} to the customer`, order.undo);
         loadToday();
       } catch (err) {
         $('void-error').textContent = err.status ? err.message : 'No connection. Receipts can only be voided online.';
@@ -631,7 +1375,7 @@
     // Printing goes through the tablet's own print screen (AirPrint on iPad), so any
     // receipt printer the tablet can print to works. Settings are kept per tablet.
     const PRINTER_KEY = `${STORE}.printer`;
-    const printer = { paper: '80', auto: false, ...readSaved(PRINTER_KEY, {}) };
+    const printer = { paper: '80', auto: false, askTable: true, ...readSaved(PRINTER_KEY, {}) };
     let lastReceipt = null;
 
     const receiptTime = (iso) => new Date(iso).toLocaleString('en-PH', {
@@ -642,6 +1386,8 @@
     function receiptHtml(r, { reprint = false, test = false } = {}) {
       const items = r.items.map((i) => `
         ${row(`${i.qty} × ${esc(i.name)}`, money(i.qty * i.unit_price_cents))}
+        ${i.addons?.length ? `<div class="r-sub">+ ${esc(addonText(i.addons))}</div>` : ''}
+        ${i.note ? `<div class="r-sub">“${esc(i.note)}”</div>` : ''}
         ${i.qty > 1 ? `<div class="r-sub">@ ${money(i.unit_price_cents)}</div>` : ''}`).join('');
       const count = r.items.reduce((n, i) => n + i.qty, 0);
       // Barista receipts carry the bar's title and a large order number to call out at pickup.
@@ -651,6 +1397,10 @@
            <div class="r-center r-order">${number ? `Order ${esc(number)}` : 'Order # pending'}</div>
            <div class="r-center">${receiptTime(r.created_at)}</div>`
         : row(number ? `Receipt #${esc(number)}` : 'Receipt # pending', receiptTime(r.created_at));
+      const discount = r.discount_cents
+        ? row(`${esc(r.discount_name)} ${r.discount_percent}%`, `−${money(r.discount_cents)}`) +
+          (r.discount_ref || r.discount_holder ? `<div class="r-sub">${esc([r.discount_holder, r.discount_ref && `ID ${r.discount_ref}`].filter(Boolean).join(' · '))}</div>` : '')
+        : '';
       return `
         <div class="r-center r-name">${esc(receiptInfo.name)}</div>
         ${receiptInfo.header.map((l) => `<div class="r-center">${esc(l)}</div>`).join('')}
@@ -659,13 +1409,16 @@
         ${r.status === 'voided' ? `<div class="r-center r-big">*** VOIDED ***</div><div class="r-center">${esc(r.void_reason ?? '')}</div>` : ''}
         ${heading}
         ${reprint ? '<div class="r-center">REPRINT</div>' : ''}
+        ${r.table ? `<div class="r-center r-table">${esc(r.table.name)} · ${r.table.guests} guest${r.table.guests === 1 ? '' : 's'}</div>` : ''}
         ${r.staff_name ? `<div class="r-center">${IS_BARISTA ? 'Barista' : 'Cashier'}: ${esc(r.staff_name)}</div>` : ''}
         ${r.edit_count ? '<div class="r-center">Edited after sale</div>' : ''}
         ${r.offline ? '<div class="r-center">Saved offline · number given when sent</div>' : ''}
         <hr>
         ${items}
         <hr>
-        ${r.tax_cents ? row('Subtotal', money(r.subtotal_cents)) + row('Tax', money(r.tax_cents)) : ''}
+        ${r.tax_cents || r.discount_cents ? row('Subtotal', money(r.subtotal_cents)) : ''}
+        ${discount}
+        ${r.tax_cents ? row('Tax', money(r.tax_cents)) : ''}
         ${row(`TOTAL <small>(${count} item${count === 1 ? '' : 's'})</small>`, money(r.total_cents), 'r-total')}
         ${r.cash_tendered_cents != null ? row('Cash', money(r.cash_tendered_cents)) + row('Change', money(r.change_cents)) : ''}
         <hr>
@@ -693,11 +1446,13 @@
     $('printer-settings').addEventListener('click', () => {
       printerForm.paper.value = printer.paper;
       printerForm.auto.checked = printer.auto;
+      printerForm.askTable.checked = printer.askTable;
       $('printer-dialog').showModal();
     });
     printerForm.addEventListener('change', () => {
       printer.paper = printerForm.paper.value;
       printer.auto = printerForm.auto.checked;
+      printer.askTable = printerForm.askTable.checked;
       save(PRINTER_KEY, printer);
     });
     $('test-print').addEventListener('click', () => {
@@ -720,6 +1475,7 @@
         <div class="tile"><div class="label">Sales today</div><div class="value">${money(s.gross_cents)}</div></div>
         <div class="tile"><div class="label">Receipts</div><div class="value">${s.order_count}</div></div>
         <div class="tile"><div class="label">Average sale</div><div class="value">${s.order_count ? money(Math.round(s.gross_cents / s.order_count)) : '–'}</div></div>
+        <div class="tile"><div class="label">Discounts</div><div class="value">${money(s.discount_cents ?? 0)}</div></div>
         <div class="tile"><div class="label">Voided</div><div class="value">${s.void_count}<small> · ${money(s.void_cents)}</small></div></div>`;
       $('sold-today').innerHTML = today.topItems.length
         ? today.topItems.map((i) => `<tr><td>${esc(i.name)}</td><td class="num">${i.qty}</td><td class="num">${money(i.revenue_cents)}</td></tr>`).join('')
@@ -736,6 +1492,14 @@
 
     // Any sale, edit or void refreshes today's numbers (the server only sends back this till's).
     for (const event of ['order.created', 'order.updated']) socket.on(event, loadToday);
+
+    // The kitchen finished an order from this till: tell the cashier so it can be served.
+    const readyOrders = new Set();
+    socket.on('ticket.updated', (order) => {
+      if (order.station !== STATION || order.kitchen_status !== 'ready' || readyOrders.has(order.id)) return;
+      readyOrders.add(order.id);
+      showToast(`Order #${label(order)} is ready${order.table ? ` · ${order.table.name}` : ' · take-out'}`);
+    });
 
     // ===== New menu item (needs the owner's approval) =====
     const itemDialog = $('new-item-dialog');
@@ -768,7 +1532,7 @@
           body: { name, category, priceCents, sendsToKitchen: itemForm.kitchen.checked },
         });
         itemDialog.close();
-        showToast(item.status === 'approved' ? `"${item.name}" added to the menu` : `"${item.name}" sent to the owner for approval`);
+        showToast(item.status === 'approved' ? `"${item.name}" added to the menu` : `"${item.name}" sent to the owner for approval`, item.undo);
         loadMenu();
       } catch (err) {
         $('new-item-error').textContent = err.status ? err.message : 'No connection. Try again when the internet is back.';
@@ -781,17 +1545,22 @@
     function showMenu(data) {
       menu = data.items;
       pendingItems = data.pending ?? [];
+      addons = data.addons ?? [];
+      discounts = data.discounts ?? [];
       taxRate = data.taxRate;
       if (data.receipt) receiptInfo = data.receipt;
       // Drop anything from a new sale that is no longer on the menu or was just marked unavailable.
       if (!editing) {
-        for (const id of cart.keys()) {
-          const item = menu.find((m) => m.id === id);
-          if (!item || !item.available) {
-            cart.delete(id);
-            if (item) setStatus(`${item.name} was marked unavailable and taken off the order`, 'warn');
+        cart = cart.filter((line) => {
+          const item = menu.find((m) => m.id === line.menuItemId);
+          if (item && item.available) {
+            line.addons = line.addons.filter((id) => addons.some((a) => a.id === id));
+            return true;
           }
-        }
+          if (item) setStatus(`${item.name} was marked unavailable and taken off the order`, 'warn');
+          return false;
+        });
+        if (discountChoice && !discounts.some((d) => d.id === discountChoice.id)) discountChoice = null;
       }
       renderMenu();
       renderCart();
@@ -812,15 +1581,20 @@
     }
     loadMenu();
     loadToday();
+    loadFloor();
     // Show who is signed in. With personal sign-in, "Switch" hands the tablet to the next cashier.
     api('/api/me').then((me) => {
       if (!me.name) return;
       cashierName = me.name;
       $('who').textContent = me.name;
       $('who').hidden = false;
-      $('logout').textContent = 'Switch';
+      $('logout').textContent = `Switch cashier (${me.name})`;
     }).catch(() => {});
-    socket.on('menu.updated', loadMenu); // an item was requested, approved or rejected
+    socket.on('menu.updated', loadMenu); // an item was requested, approved or rejected, or add-ons / discounts changed
+    socket.on('floor.updated', loadFloor);
+    socket.on('connect', loadFloor);
+    window.addEventListener('undone', () => { loadToday(); loadFloor(); loadMenu(); });
+    setInterval(renderTables, 30000); // keep the "minutes seated" fresh
     renderPending();
     sendPending();
 

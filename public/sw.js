@@ -1,6 +1,6 @@
 // Offline support for the POS and barista iPads. Each file below is fetched from the network
 // when possible and from the saved copy when the internet is down.
-const CACHE = 'pos-v5';
+const CACHE = 'pos-v8';
 const OFFLINE_FILES = [
   '/pos', '/barista', '/common.js', '/style.css', '/socket.io/socket.io.js', '/pos.webmanifest', '/barista.webmanifest',
   '/brand/logo.png', '/brand/mark.png', '/brand/icon-192.png', '/brand/apple-touch-icon.png',
