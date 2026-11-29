@@ -39,11 +39,9 @@ export function initDiningSchema(db) {
   } catch (error) { db.exec('ROLLBACK'); throw error; }
 }
 
-// pinStep(req, op, pin) checks the staff PIN an action needs (null when it needs none) and throws an error
-// with code 'pin' when it's wrong; pinUsed(req, op, staff, receipt) records the use. Both are optional.
-export function registerDining({ app, db, requireRole, currentStore, broadcast, taxRate, loadOrder, logActivity, announceStock, applyRecipes, extraMetricsVisits = () => [], receiptConfig, pinStep = () => null, pinUsed = () => {} }) {
+export function registerDining({ app, db, requireRole, currentStore, broadcast, taxRate, loadOrder, logActivity, announceStock, applyRecipes, extraMetricsVisits = () => [], receiptConfig, dishDetails = () => undefined, staffCode = null }) {
   const onlyAmbiente = (req, res, next) => currentStore() === 'ambiente' ? next() : res.status(404).json({ error: 'Table service is available at Café Ambiente' });
-  const readState = () => ({ ...Object.fromEntries(['tables', 'visits'].map(kind => [kind, Object.fromEntries(db.prepare(`SELECT id, document FROM dining_${kind}`).all().map(r => [r.id, JSON.parse(r.document)]))])), counterOrders: Object.fromEntries(db.prepare("SELECT id FROM orders WHERE visit_id IS NULL AND status = 'paid' AND (kitchen_status IN ('new', 'preparing') OR created_at >= ?)").all(new Date(Date.now() - 2 * 86400000).toISOString()).map(r => [String(r.id), loadOrder(r.id)])) });
+  const readState = () => ({ ...Object.fromEntries(['tables', 'visits'].map(kind => [kind, Object.fromEntries(db.prepare(`SELECT id, document FROM dining_${kind}`).all().map(r => [r.id, JSON.parse(r.document)]))])), counterOrders: Object.fromEntries(db.prepare("SELECT id FROM orders WHERE visit_id IS NULL AND status IN ('paid', 'open') AND (kitchen_status IN ('new', 'preparing') OR created_at >= ?)").all(new Date(Date.now() - 2 * 86400000).toISOString()).map(r => [String(r.id), loadOrder(r.id)])) });
   const writeState = (state, before) => {
     for (const kind of ['tables', 'visits']) {
       // Tombstones preserve table/visit identities when creations are reversed.
@@ -54,13 +52,15 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
       }
     }
   };
-  const menu = () => db.prepare("SELECT *, unavailable_since IS NULL AS available FROM menu_items WHERE active = 1 AND status = 'approved' ORDER BY category, name").all();
+  // Each dish with the description it shows (the owner's own, or the menu's standard one) for the menu editor.
+  const menu = () => db.prepare("SELECT *, unavailable_since IS NULL AS available FROM menu_items WHERE active = 1 AND status = 'approved' ORDER BY category, name").all()
+    .map(m => ({ ...m, description: dishDetails(m, currentStore())?.description ?? '' }));
   const changed = (before, after) => ['tables', 'visits', 'counterOrders'].flatMap(kind => [...new Set([...Object.keys(before[kind]), ...Object.keys(after[kind])])].filter(id => JSON.stringify(before[kind][id]) !== JSON.stringify(after[kind][id])).map(id => ({ kind, id, before: before[kind][id] ?? null, after: after[kind][id] ?? null })));
   const writeCounter = order => {
     db.prepare('UPDATE orders SET kitchen_status = ?, kitchen_started_at = ?, kitchen_ready_at = ?, version = ? WHERE id = ?').run(order.kitchen_status, order.kitchen_started_at, order.kitchen_ready_at, order.version, order.id);
     for (const line of order.items) db.prepare('UPDATE order_items SET ready_qty = ? WHERE id = ? AND order_id = ?').run(line.ready_qty, line.id, order.id);
   };
-  const announce = () => broadcast(['pos', 'kitchen', 'admin']).emit('dining.updated');
+  const announce = () => broadcast(['pos', 'kitchen', 'barista', 'admin']).emit('dining.updated');
   const actor = req => req.staff?.name ?? req.role;
   const bumpRevision = () => db.prepare('UPDATE dining_meta SET revision = revision + 1 WHERE id = 1').run();
   const sameActor = (row, req) => row.actor === req.role && (row.actor_staff_id ?? 0) === (req.staff?.id ?? 0);
@@ -79,9 +79,9 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
   function receipt(req, visit, operation) {
     const no = db.prepare("SELECT COALESCE(MAX(receipt_no), 1000) + 1 AS n FROM orders WHERE station = 'cashier'").get().n;
     const bill = visit.bill;
-    const id = Number(db.prepare(`INSERT INTO orders (client_id, station, receipt_no, created_at, payment_method, subtotal_cents, tax_cents, total_cents, kitchen_status, cash_tendered_cents, change_cents, staff_id, staff_name, visit_id, discount_cents, discount_json) VALUES (?, 'cashier', ?, ?, 'cash', ?, ?, ?, 'none', ?, ?, ?, ?, ?, ?, ?)`).run(`dining:${operation.id}`, no, visit.settled_at, bill.subtotal_cents, bill.tax_cents, bill.total_cents, visit.cash_cents, visit.change_cents, req.staff?.id ?? null, actor(req), visit.id, bill.discount_cents, JSON.stringify(visit.discount)).lastInsertRowid);
-    const insert = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note) VALUES (?, ?, ?, ?, ?, 0, ?, ?)');
-    for (const line of linesOf(visit).filter(l => l.qty > 0)) insert.run(id, line.menu_item_id, line.name, line.unit_price_cents, line.qty, line.ready_qty, line.note);
+    const id = Number(db.prepare(`INSERT INTO orders (client_id, station, receipt_no, created_at, payment_method, subtotal_cents, tax_cents, total_cents, kitchen_status, cash_tendered_cents, change_cents, payment_reference, staff_id, staff_name, visit_id, discount_cents, discount_json) VALUES (?, 'cashier', ?, ?, ?, ?, ?, ?, 'none', ?, ?, ?, ?, ?, ?, ?, ?)`).run(`dining:${operation.id}`, no, visit.settled_at, visit.payment_method ?? 'cash', bill.subtotal_cents, bill.tax_cents, bill.total_cents, visit.cash_cents, visit.change_cents, visit.payment_reference ?? null, req.staff?.id ?? null, actor(req), visit.id, bill.discount_cents, JSON.stringify(visit.discount)).lastInsertRowid);
+    const insert = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note, grams, station) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)');
+    for (const line of linesOf(visit).filter(l => l.qty > 0)) insert.run(id, line.menu_item_id, line.name, line.unit_price_cents, line.qty, line.ready_qty, line.note, line.grams ?? null, line.station ?? null);
     visit.receipt_id = id; visit.receipt_no = no;
     return id;
   }
@@ -94,22 +94,21 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
     if (!Number.isFinite(Date.parse(op.at))) throw new DiningError('Invalid operation time');
   }
   const viewOperation = row => ({ ...row, operation: JSON.parse(row.operation), changes: JSON.parse(row.changes ?? '[]'), result: JSON.parse(row.result ?? 'null'), resolution: JSON.parse(row.resolution ?? 'null') });
-  function apply(req, input) {
-    validateEnvelope(input);
-    // The staff PIN travels with the action but is never stored with it.
-    const { staffPin, ...op } = input;
-    return transaction(() => {
+  // A settled table bill takes what its dishes use out of stock, as a till sale does.
+  const soldIn = (order, sign) => { const sold = new Map(); for (const l of order.items) sold.set(l.menu_item_id, (sold.get(l.menu_item_id) ?? 0) + sign * l.qty); return sold; };
+  function apply(req, op) {
+    validateEnvelope(op);
+    let announceStockChanges = () => {};
+    const outcome = transaction(() => {
       const existing = db.prepare('SELECT * FROM dining_operations WHERE id = ?').get(op.id);
       if (existing) {
         if (existing.operation !== JSON.stringify(op)) throw new DiningError('Operation ID was reused with different content', 409);
         return viewOperation(existing);
       }
       const before = readState();
-      let after, error, pinStaff = null;
+      let after, error;
       try {
         if (op.dependsOn && db.prepare('SELECT status FROM dining_operations WHERE id = ?').get(op.dependsOn)?.status !== 'applied') throw new DiningError('An earlier operation needs owner review', 409);
-        // A wrong PIN on an action saved offline becomes a conflict for the owner, like any other refusal.
-        try { pinStaff = pinStep(req, op, staffPin); } catch (e) { if (e.code === 'pin') throw new DiningError(e.message, 409); throw e; }
         after = applyDining(before, op, { role: req.role, menu: menu(), taxRate });
       } catch (e) {
         if (!(e instanceof DiningError)) throw e;
@@ -120,36 +119,49 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
       let result = null;
       if (after) {
         if (op.type === 'counter.kitchen') writeCounter(after.counterOrders[op.targetId]);
-        // The receipt belongs to the cashier whose PIN confirmed it.
-        const who = pinStaff ? Object.assign(Object.create(req), { staff: pinStaff }) : req;
         if (op.type === 'visit.settle') {
-          const id = receipt(who, after.visits[op.targetId], op);
+          const id = receipt(req, after.visits[op.targetId], op);
           result = { receipt: loadOrder(id) };
+          if (applyRecipes) announceStockChanges = applyRecipes(req, soldIn(result.receipt, 1), `Order #${result.receipt.receipt_label}`);
         }
         writeState(after, before);
-        if (pinStaff) pinUsed(req, op, pinStaff, result?.receipt ?? null, after);
       }
       db.prepare('INSERT INTO dining_operations (id, device_id, actor, actor_name, actor_staff_id, at, received_at, status, operation, changes, result, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(op.id, op.deviceId, req.role, actor(req), req.staff?.id ?? null, op.at, new Date().toISOString(), after ? 'applied' : 'conflict', JSON.stringify(op), after ? JSON.stringify(changed(before, after)) : null, JSON.stringify(result), error ?? null);
       logActivity(req, after ? `dining.${op.type}` : 'dining.conflict', `${op.type}: ${op.targetId}${error ? ` — ${error}` : ''}`);
       bumpRevision();
       return viewOperation(db.prepare('SELECT * FROM dining_operations WHERE id = ?').get(op.id));
     });
+    announceStockChanges();
+    return outcome;
   }
   app.use('/api/dining', onlyAmbiente, requireRole('pos', 'kitchen', 'inventory', 'barista'));
   app.use('/api/dining', (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-  app.get('/api/dining/state', requireRole('pos', 'kitchen'), handle((req, res) => {
+  app.get('/api/dining/state', requireRole('pos', 'kitchen', 'barista'), handle((req, res) => {
     const state = readState();
     res.json({ ...state, revision: db.prepare('SELECT revision FROM dining_meta WHERE id = 1').get().revision, menu: menu(), taxRate, receipt: receiptConfig(), serverTime: new Date().toISOString() });
   }));
-  app.post('/api/dining/sync', requireRole('pos', 'kitchen'), handle((req, res) => {
+  app.post('/api/dining/sync', requireRole('pos', 'kitchen', 'barista'), handle((req, res) => {
     const operations = req.body?.operations;
     if (!Array.isArray(operations) || operations.length > 100) throw new DiningError('Send up to 100 operations');
     // Every operation commits independently; retrying a partially completed batch is safe.
-    const results = operations.map(op => apply(req, op));
+    // Settling a table's bill on the cashier's login needs the cashier's staff code (when cashiers have codes). The
+    // code is checked here and replaced by the cashier's name, so it's never stored; a retry with the same code
+    // becomes the same operation. A wrong code (say, typed offline) waits for the owner's review like a conflict.
+    const results = operations.map(op => {
+      if (op?.type !== 'visit.settle' || req.role !== 'pos' || !staffCode?.required('pos')) return apply(req, op);
+      const { staff_code: code, ...payload } = op.payload ?? {}, staff = staffCode.find(code, ['pos']);
+      const coded = { ...op, payload: { ...payload, settled_by: staff?.name ?? null, ...(staff ? {} : { code_problem: code ? 'Wrong staff code' : 'No staff code' }) } };
+      const own = req.staff; if (staff) req.staff = staff;
+      try {
+        const result = apply(req, coded);
+        staffCode.used?.(req, staff, code, result); // the owner's PIN history
+        return result;
+      } finally { req.staff = own; }
+    });
     announce();
     for (const result of results) {
       if (result.result?.receipt) broadcast(['pos', 'admin']).emit('order.created', result.result.receipt);
-      if (result.status === 'applied' && result.operation.type === 'counter.kitchen') broadcast(['pos', 'admin', 'kitchen']).emit('ticket.updated', loadOrder(Number(result.operation.targetId)));
+      if (result.status === 'applied' && result.operation.type === 'counter.kitchen') broadcast(['pos', 'admin', 'kitchen', 'barista']).emit('ticket.updated', loadOrder(Number(result.operation.targetId)));
     }
     res.json({ results });
   }));
@@ -158,6 +170,7 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
     res.json(req.role === 'admin' ? rows : rows.filter(r => sameActor(r, req)));
   }));
   app.post('/api/dining/undo/:id', handle((req, res) => {
+    let announceStockChanges = () => {};
     const outcome = transaction(() => {
       const row = db.prepare('SELECT * FROM dining_operations WHERE id = ?').get(req.params.id);
       if (!row || row.status !== 'applied' || row.reversed_by) throw new DiningError('This action cannot be undone', 409);
@@ -172,9 +185,10 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
       if (op.type === 'visit.settle') {
         const v = state.visits[op.targetId];
         const paid = loadOrder(v.receipt_id);
-        if (!paid || paid.status !== 'paid') throw new DiningError('Receipt already changed. Review the receipt history.', 409);
+        if (!paid || paid.status !== 'paid') throw new DiningError('Order already changed. Review the order history.', 409);
         refund_cents = paid.total_cents;
         db.prepare("UPDATE orders SET status = 'voided', void_reason = 'Table settlement reversed', voided_at = ?, voided_by = ?, version = version + 1 WHERE id = ?").run(at, req.role, paid.id);
+        if (applyRecipes) announceStockChanges = applyRecipes(req, soldIn(paid, -1), `Order #${paid.receipt_label} settlement reversed`);
         v.status = 'refunded'; v.refunded_at = at; v.version++;
         for (const s of v.submissions) { s.cancelled_at = at; s.cancel_reason = 'Settlement reversed'; s.change_seq = (s.change_seq ?? 0) + 1; }
         // Keep the paid bill snapshot and receipt link for refund reconciliation.
@@ -212,11 +226,12 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
       bumpRevision();
       return { refund_cents };
     });
+    announceStockChanges();
     announce();
     const original = db.prepare('SELECT operation FROM dining_operations WHERE id = ?').get(req.params.id);
     const op = JSON.parse(original.operation), state = readState();
     const orderId = op.type === 'counter.kitchen' ? Number(op.targetId) : state.visits[op.targetId]?.receipt_id;
-    if (orderId) broadcast(['pos', 'admin', 'kitchen']).emit('order.updated', loadOrder(orderId));
+    if (orderId) broadcast(['pos', 'admin', 'kitchen', 'barista']).emit('order.updated', loadOrder(orderId));
     res.json(outcome);
   }));
   app.post('/api/dining/conflicts/:id/resolve', requireRole('admin'), handle((req, res) => {
@@ -267,9 +282,12 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
     const name = text(p.name, 'menu name', 120), category = text(p.category, 'category', 80);
     const price = integer(p.price_cents, 'price', 1, 100000000);
     if (typeof p.available !== 'boolean' || typeof p.sends_to_kitchen !== 'boolean') throw new DiningError('Choose availability and kitchen routing');
+    // Sent only when the owner changed it; otherwise the dish keeps the description it has.
+    if (p.description !== undefined && (typeof p.description !== 'string' || p.description.length > 600)) throw new DiningError('Description must be up to 600 characters');
+    const description = p.description === undefined ? item.description : p.description.trim();
     if (db.prepare("SELECT id FROM menu_items WHERE id != ? AND name = ? COLLATE NOCASE AND category = ? COLLATE NOCASE AND active = 1 AND status = 'approved'").get(item.id, name, category)) throw new DiningError('This menu name and category already exist', 409);
     transaction(() => {
-      db.prepare('UPDATE menu_items SET name = ?, category = ?, price_cents = ?, sends_to_kitchen = ?, unavailable_since = ?, version = version + 1 WHERE id = ?').run(name, category, price, Number(p.sends_to_kitchen), p.available ? null : item.unavailable_since ?? new Date().toISOString(), item.id);
+      db.prepare('UPDATE menu_items SET name = ?, category = ?, price_cents = ?, sends_to_kitchen = ?, unavailable_since = ?, description = ?, version = version + 1 WHERE id = ?').run(name, category, price, Number(p.sends_to_kitchen), p.available ? null : item.unavailable_since ?? new Date().toISOString(), description, item.id);
       recordBusiness(req, 'menu', item.id, item, db.prepare('SELECT * FROM menu_items WHERE id = ?').get(item.id));
       logActivity(req, 'menu.edited', `Updated menu: ${name}`);
     });
@@ -300,7 +318,7 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
     const id = kind === 'event-visibility' ? 0 : match[1] ? Number(match[1]) : null;
     const priorSale = kind === 'order' && !id && req.body?.clientId ? db.prepare('SELECT id FROM orders WHERE client_id = ?').get(req.body.clientId) : null;
     const before = id !== null || priorSale ? businessSnapshot(kind, id ?? priorSale.id) : null;
-    if (kind === 'order' && before?.visit_id) return res.status(409).json({ error: 'Use the table visit history and Undo settlement for this receipt.' });
+    if (kind === 'order' && before?.visit_id) return res.status(409).json({ error: 'Use the table visit history and Undo settlement for this order.' });
     if (before && req.body?.expectedVersion !== undefined && req.body.expectedVersion !== before.version) return res.status(409).json({ error: 'This record changed. Reload it before saving.' });
     const json = res.json.bind(res);
     // The selected legacy handlers are synchronous. Their writes, version bump,
@@ -348,7 +366,7 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
       if (comparable(current) !== comparable(after)) throw new DiningError('Later changes depend on this action. Edit the current record instead.', 409);
       let cash_correction_cents = 0;
       if (row.kind === 'order') {
-        if (req.role !== 'admin' && (current.station !== (req.role === 'barista' ? 'barista' : 'cashier') || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date(current.created_at)) !== new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date()))) throw new DiningError('Ask the owner to reverse a previous day or different till receipt', 403);
+        if (req.role !== 'admin' && (current.station !== (req.role === 'barista' ? 'barista' : 'cashier') || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date(current.created_at)) !== new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date()))) throw new DiningError('Ask the owner to reverse a previous day or different till order', 403);
         if (!before) {
           cash_correction_cents = -current.total_cents;
           db.prepare("UPDATE orders SET status = 'voided', void_reason = 'Sale reversed', voided_at = ?, voided_by = ?, kitchen_status = 'cancelled', version = version + 1 WHERE id = ?").run(new Date().toISOString(), req.role, current.id);
@@ -357,17 +375,17 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
           const fields = ['subtotal_cents', 'tax_cents', 'total_cents', 'discount_cents', 'discount_json', 'status', 'kitchen_status', 'kitchen_started_at', 'kitchen_ready_at', 'cash_tendered_cents', 'change_cents', 'void_reason', 'voided_at', 'voided_by'];
           db.prepare(`UPDATE orders SET ${fields.map(f => `${f} = ?`).join(', ')}, edit_count = edit_count + 1, edited_at = ?, version = version + 1 WHERE id = ?`).run(...fields.map(f => before[f] ?? null), new Date().toISOString(), current.id);
           db.prepare('DELETE FROM order_items WHERE order_id = ?').run(current.id);
-          for (const l of before.items) db.prepare('INSERT INTO order_items (id, order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note, kitchen_ready_at, kitchen_started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(l.id, current.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, l.ready_qty, l.note, l.kitchen_ready_at ?? null, l.kitchen_started_at ?? null);
+          for (const l of before.items) db.prepare('INSERT INTO order_items (id, order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note, kitchen_ready_at, kitchen_started_at, grams, station) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(l.id, current.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, l.ready_qty, l.note, l.kitchen_ready_at ?? null, l.kitchen_started_at ?? null, l.grams ?? null, l.station ?? null);
         }
         if (applyRecipes) {
           const restored = businessSnapshot('order', current.id), delta = new Map();
           for (const [order, sign] of [[current, -1], [restored, 1]]) if (order.status === 'paid') for (const l of order.items) delta.set(l.menu_item_id, (delta.get(l.menu_item_id) ?? 0) + sign * l.qty);
-          applyRecipes(req, delta, 'Receipt undo')();
+          applyRecipes(req, delta, 'Order undo')();
         }
       } else if (row.kind === 'event-visibility') {
         db.prepare("INSERT INTO settings (key, value) VALUES ('hidden_events', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(before.hidden));
       } else {
-        const fields = row.kind === 'stock' ? ['name', 'unit', 'quantity', 'threshold', 'active'] : row.kind === 'event' ? ['name', 'start_date', 'end_date', 'kind', 'note', 'active'] : ['name', 'category', 'price_cents', 'sends_to_kitchen', 'unavailable_since', 'active', 'status', 'requested_by', 'requested_at', 'reviewed_at'];
+        const fields = row.kind === 'stock' ? ['name', 'unit', 'quantity', 'threshold', 'active'] : row.kind === 'event' ? ['name', 'start_date', 'end_date', 'kind', 'note', 'active'] : ['name', 'category', 'price_cents', 'sends_to_kitchen', 'unavailable_since', 'active', 'status', 'requested_by', 'requested_at', 'reviewed_at', 'description'];
         const restored = before ?? { ...current, active: 0, quantity: 0, status: 'rejected' };
         if (row.kind === 'menu' && restored.active && db.prepare("SELECT id FROM menu_items WHERE id != ? AND name = ? COLLATE NOCASE AND category = ? COLLATE NOCASE AND active = 1 AND status = 'approved'").get(current.id, restored.name, restored.category)) throw new DiningError('Another menu item now uses that name and category. Rename it before undoing.', 409);
         db.prepare(`UPDATE ${row.kind === 'stock' ? 'inventory_items' : row.kind === 'event' ? 'events' : 'menu_items'} SET ${fields.map(f => `${f} = ?`).join(', ')}, version = version + 1 WHERE id = ?`).run(...fields.map(f => restored[f]), current.id);
