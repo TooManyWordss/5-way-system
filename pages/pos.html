@@ -22,6 +22,7 @@
         <nav class="views" aria-label="POS sections">
           <button class="view-tab active" data-view="menu">Menu</button>
           <button class="view-tab" data-view="tables">Tables <span id="tables-count" class="tab-count" hidden></span></button>
+          <button class="view-tab" data-view="bar" id="bar-tab" hidden>Bar orders <span id="bar-count" class="tab-count" hidden></span></button>
           <button class="view-tab" data-view="receipts">Receipts</button>
           <button class="view-tab" data-view="today">Today</button>
         </nav>
@@ -72,8 +73,14 @@
         </div>
       </div>
 
+      <!-- Cashier: orders the barista sent, waiting for payment -->
+      <div id="view-bar" class="view" hidden>
+        <div id="bar-list" class="bar-list"></div>
+      </div>
+
       <!-- Today's receipts: edit or void -->
       <div id="view-receipts" class="view" hidden>
+        <div id="bar-sent" class="bar-list" hidden></div>
         <div class="tools">
           <input id="receipt-search" class="search" type="search" placeholder="Find a receipt number, table or item" autocomplete="off" aria-label="Find a receipt">
         </div>
@@ -101,6 +108,7 @@
         <button id="clear" class="link">Clear</button>
       </div>
       <p id="edit-banner" class="edit-banner" hidden></p>
+      <p id="bar-banner" class="bar-banner" hidden></p>
       <div class="order-meta">
         <button id="pick-table" class="meta-btn" type="button"><span>Table</span><strong id="table-choice">Take-out</strong></button>
         <button id="pick-discount" class="meta-btn" type="button"><span>Discount</span><strong id="discount-choice">None</strong></button>
@@ -122,6 +130,13 @@
           <div id="quick-cash" class="quick-cash"></div>
           <div class="change-row"><span id="change-label">Change</span><strong id="change">–</strong></div>
           <button id="complete" class="btn primary big">Complete sale</button>
+        </div>
+
+        <!-- Barista: the cashier takes the money -->
+        <div id="send-area" class="send-area" hidden>
+          <label>Customer name <small>(optional)</small>
+            <input id="customer" maxlength="40" autocomplete="off" placeholder="So the cashier knows whose it is"></label>
+          <button id="send-bar" class="btn primary big">Send to cashier</button>
         </div>
 
         <div id="edit-area" class="pay-area" hidden>
@@ -359,6 +374,9 @@
     let floor = readSaved(FLOOR_KEY, null); // /api/floor: tables and who's sitting at them
     let receiptInfo = { name: 'Café Ambiente', header: [], footer: [] }; // from the server, with the menu (each till has its own)
     let cashierName = null; // set when signed in with their own Face ID / fingerprint
+    let orderPins = true;   // the owner's setting: a staff PIN confirms each sale and bar order
+    let barOrder = null;    // cashier: the bar order being paid for, loaded into the cart
+    let barOrders = [];     // /api/bar-orders: today's orders the bar sent
 
     // Sales rung up while the internet is down. They stay on this iPad until
     // the server confirms them. Each has a clientId, so resending one that
@@ -369,9 +387,11 @@
     function showView(view) {
       document.body.dataset.view = view;
       for (const tab of document.querySelectorAll('.view-tab')) tab.classList.toggle('active', tab.dataset.view === view);
-      for (const name of ['menu', 'tables', 'receipts', 'today']) $(`view-${name}`).hidden = name !== view;
+      for (const name of ['menu', 'tables', 'bar', 'receipts', 'today']) $(`view-${name}`).hidden = name !== view;
       if (view === 'tables') loadFloor();
+      else if (view === 'bar') loadBar();
       else if (view !== 'menu') loadToday();
+      if (view === 'receipts' && IS_BARISTA) loadBar();
     }
     document.querySelector('.views').addEventListener('click', (e) => {
       const tab = e.target.closest('[data-view]');
@@ -583,11 +603,17 @@
       $('pick-table').classList.toggle('set', !!tableChoice);
       $('pick-table').hidden = !!editing || !floor?.tables.some((t) => t.kind === 'table');
 
-      $('cart-title').textContent = editing ? `Editing #${label(editing.order)}` : 'Order';
+      $('cart-title').textContent = editing ? `Editing #${label(editing.order)}` : barOrder ? 'Bar order' : 'Order';
       $('edit-banner').hidden = !editing;
-      $('pay-area').hidden = !!editing;
+      $('pay-area').hidden = !!editing || IS_BARISTA; // the barista sends orders to the cashier instead
+      $('send-area').hidden = !!editing || !IS_BARISTA;
       $('edit-area').hidden = !editing;
       $('clear').hidden = !!editing;
+      $('bar-banner').hidden = !barOrder || !!editing;
+      if (barOrder) {
+        $('bar-banner').textContent = `From the bar: ${barOrder.staff_name ?? 'Barista'} · sent ${timeOf(barOrder.created_at)}${barOrder.customer ? ` · for ${barOrder.customer}` : ''}`;
+      }
+      $('send-bar').disabled = lines.length === 0;
 
       if (editing) {
         const diff = total - editing.order.total_cents;
@@ -618,6 +644,8 @@
       tenderedCents = 0;
       tableChoice = null;
       discountChoice = null;
+      barOrder = null; // the bar order stays in the Bar orders list
+      $('customer').value = '';
       setStatus('');
       renderCart();
     });
@@ -767,11 +795,29 @@
     // retrying later; "server said no" (400, 409…) is not.
     const isConnectionProblem = (err) => !err.status || err.status >= 500;
 
+    // A cashier's own PIN confirms each sale. A wrong PIN, or someone else's, keeps the pad open.
     $('complete').addEventListener('click', async () => {
-      const { lines, subtotal, discount, tax, total } = cartTotals();
+      const { total } = cartTotals();
       if (cart.length === 0 || tenderedCents < total) return;
+      if (!orderPins) return completeSale(null);
+      try {
+        await askPin({
+          title: 'Cashier PIN',
+          hint: `Confirm the ${money(total)} sale${barOrder ? ` · bar order from ${barOrder.staff_name ?? 'the bar'}` : ''}`,
+          onPin: completeSale,
+        });
+      } catch (err) {
+        setStatus(`Not sent: ${err.message}`, 'error');
+      }
+    });
+
+    async function completeSale(pin) {
+      const { lines, subtotal, discount, tax, total } = cartTotals();
+      if (cart.length === 0 || tenderedCents < total) return true;
       const order = {
         clientId: newClientId(),
+        pin,
+        barOrderId: barOrder?.id ?? null,
         station: STATION,
         createdAt: new Date().toISOString(),
         cashTenderedCents: tenderedCents,
@@ -785,16 +831,17 @@
       const draft = {
         receipt_no: null, station: STATION, created_at: order.createdAt, subtotal_cents: subtotal, tax_cents: tax, total_cents: total,
         discount_cents: discount, discount_name: d?.name ?? null, discount_percent: d?.percent ?? null, discount_ref: d?.ref ?? null, discount_holder: d?.holder ?? null,
-        cash_tendered_cents: tenderedCents, change_cents: change, staff_name: cashierName,
+        cash_tendered_cents: tenderedCents, change_cents: change, staff_name: cashierName, sent_by_name: barOrder?.staff_name ?? null,
         table: tableChoice ? { name: tableName(tableChoice.tableId), guests: tableChoice.guests } : null,
         items: lines.map(({ line, info }) => ({ name: info.name, qty: line.qty, unit_price_cents: info.unit, addons: info.addons, note: line.note })),
       };
       const seated = !!tableChoice;
-      const saved = { cart, tenderedCents, tableChoice, discountChoice };
+      const saved = { cart, tenderedCents, tableChoice, discountChoice, barOrder };
       cart = [];
       tenderedCents = 0;
       tableChoice = null;
       discountChoice = null;
+      barOrder = null;
       renderCart(); // also disables the button, so a double tap can't send twice
       setStatus('Sending…');
       $('seat-last').hidden = true;
@@ -806,19 +853,175 @@
         $('seat-last').hidden = false;
         $('seat-last').textContent = seated ? 'Change table' : 'Seat at a table';
         if (!seated && printer.askTable && floor?.tables.some((t) => t.kind === 'table')) seatOrder(sale);
+        if (order.barOrderId) loadBar();
       } catch (err) {
+        if (err.code === 'pin') {
+          ({ cart, tenderedCents, tableChoice, discountChoice, barOrder } = saved); // put the order back; the pad asks again
+          renderCart();
+          setStatus('');
+          throw err;
+        }
         if (isConnectionProblem(err)) {
+          // Saved with the PIN; the server checks it when the sale is sent.
           pending.push(order);
           save(PENDING_KEY, pending);
           renderPending();
           setStatus(`Change ${money(change)} · No connection – sale saved. Tell the kitchen this order directly.`, 'warn');
           offerPrint({ ...draft, offline: true }, printer.auto);
         } else {
-          ({ cart, tenderedCents, tableChoice, discountChoice } = saved); // put the order back
+          ({ cart, tenderedCents, tableChoice, discountChoice, barOrder } = saved); // put the order back
           renderCart();
           setStatus(`Not sent: ${err.message}`, 'error');
         }
       }
+      return true;
+    }
+
+    // ===== Bar orders =====
+    // The barista sends an order with their PIN; it waits on the cashier's Bar orders tab until the
+    // cashier takes the money (their PIN) or it's cancelled. Nothing goes to the kitchen before that.
+    $('send-bar').addEventListener('click', async () => {
+      if (!cart.length) return;
+      const body = {
+        clientId: newClientId(),
+        items: cart.map((l) => ({ menuItemId: l.menuItemId, qty: l.qty, addons: l.addons, note: l.note })),
+        discount: discountChoice,
+        table: tableChoice,
+        customer: $('customer').value.trim() || null,
+      };
+      const send = async (pin) => {
+        const sent = await api('/api/bar-orders', { method: 'POST', body: { ...body, pin } });
+        cart = [];
+        tableChoice = null;
+        discountChoice = null;
+        $('customer').value = '';
+        renderCart();
+        setStatus(`Sent to the cashier · ${money(sent.total_cents)}${sent.customer ? ` · ${sent.customer}` : ''}. The cashier takes the payment.`, 'ok big');
+        loadBar();
+        return sent;
+      };
+      $('send-bar').disabled = true;
+      try {
+        if (orderPins) await askPin({ title: 'Barista PIN', hint: 'Send this order to the cashier', onPin: send });
+        else await send(null);
+      } catch (err) {
+        setStatus(err.status ? `Not sent: ${err.message}` : 'No connection. Not sent – tell the cashier this order directly.', 'error');
+      } finally {
+        renderCart();
+      }
+    });
+
+    const barLines = (b) => b.lines.map((l) => `${l.qty}× ${esc(l.name)}${l.addons.length ? ` (${esc(l.addons.join(', '))})` : ''}${l.note ? ` “${esc(l.note)}”` : ''}`).join(' · ');
+    function barCard(b) {
+      const waiting = b.status === 'waiting';
+      const state = waiting ? '<span class="pill wait">Waiting for payment</span>'
+        : b.status === 'confirmed' ? `<span class="pill done">Paid${b.receipt_label ? ` · #${esc(b.receipt_label)}` : ''}</span>`
+        : '<span class="pill void">Cancelled</span>';
+      const table = b.table ? tableName(b.table.tableId) : null;
+      const closed = waiting ? '' : `${b.status === 'confirmed' ? 'Paid' : 'Cancelled'} by ${esc(b.closed_by ?? '–')} at ${timeOf(b.closed_at)}${b.cancel_reason ? ` · ${esc(b.cancel_reason)}` : ''}`;
+      const buttons = !waiting ? ''
+        : IS_BARISTA ? `<button class="btn small danger-outline" data-bar-cancel="${b.id}">Cancel</button>`
+        : `<button class="btn small danger-outline" data-bar-cancel="${b.id}">Reject</button>
+           <button class="btn small primary" data-bar-take="${b.id}">Take payment</button>`;
+      return `
+        <article class="bar-card${waiting ? '' : ' closed'}">
+          <div class="rc-head">
+            <strong>${esc(b.customer ?? 'Bar order')}</strong>
+            <span class="rc-time">${timeOf(b.created_at)}</span>
+            ${table ? `<span class="pill table-pill">${esc(table)}</span>` : ''}
+            ${state}
+            <span class="rc-total">${money(b.total_cents)}</span>
+          </div>
+          <div class="rc-items">${barLines(b)}</div>
+          <div class="rc-foot">
+            <span class="rc-meta">Sent by ${esc(b.staff_name ?? 'the bar')}${closed ? ` · ${closed}` : ''}</span>
+            ${buttons}
+          </div>
+        </article>`;
+    }
+
+    function renderBar() {
+      const waiting = barOrders.filter((b) => b.status === 'waiting');
+      const done = barOrders.filter((b) => b.status !== 'waiting');
+      $('bar-count').textContent = waiting.length;
+      $('bar-count').hidden = IS_BARISTA || !waiting.length;
+      const list = IS_BARISTA ? $('bar-sent') : $('bar-list');
+      list.innerHTML = barOrders.length
+        ? (waiting.length ? `<h3>${IS_BARISTA ? 'Waiting for the cashier' : 'Waiting for payment'}</h3>${waiting.map(barCard).join('')}` : '') +
+          (done.length ? `<h3>${IS_BARISTA ? 'Sent earlier today' : 'Done today'}</h3>${done.map(barCard).join('')}` : '')
+        : `<p class="empty">${IS_BARISTA ? 'Nothing sent to the cashier yet today' : 'No bar orders yet today'}</p>`;
+      if (IS_BARISTA && barOrders.length) list.insertAdjacentHTML('beforeend', '<h3>Paid receipts</h3>');
+    }
+
+    let barSeen = null; // ids already announced on the cashier's till
+    async function loadBar() {
+      try {
+        barOrders = await api('/api/bar-orders');
+      } catch {
+        return;
+      }
+      // The bar order in the cart was cancelled or paid on another till.
+      const current = barOrder && barOrders.find((b) => b.id === barOrder.id);
+      if (barOrder && current?.status !== 'waiting') {
+        barOrder = null;
+        cart = [];
+        tenderedCents = 0;
+        tableChoice = null;
+        discountChoice = null;
+        renderCart();
+        setStatus(current?.status === 'cancelled' ? 'The bar cancelled that order. It was taken off.' : 'That bar order was already paid on another till.', 'warn');
+      }
+      if (!IS_BARISTA) {
+        const waiting = barOrders.filter((b) => b.status === 'waiting');
+        const fresh = barSeen ? waiting.filter((b) => !barSeen.has(b.id)) : [];
+        if (fresh.length) showToast(`New bar order from ${fresh[0].staff_name ?? 'the bar'} · ${money(fresh[0].total_cents)}`);
+        barSeen = new Set(barOrders.map((b) => b.id));
+      }
+      renderBar();
+    }
+
+    function takeBarOrder(b) {
+      if (editing) finishEdit();
+      if (cart.length && barOrder?.id !== b.id && !confirm('Replace the order in the cart with this bar order?')) return;
+      cart = b.items.map((i) => newLine(i.menuItemId, { qty: i.qty, addons: i.addons ?? [], note: i.note ?? null }));
+      mergeLines();
+      discountChoice = b.discount;
+      tableChoice = b.table;
+      tenderedCents = 0;
+      barOrder = b;
+      showView('menu');
+      renderCart();
+      setStatus(`Take ${money(cartTotals().total)} from ${b.customer ?? 'the customer'}, then Complete sale.`);
+    }
+
+    async function cancelBarOrder(b) {
+      let reason = null;
+      if (IS_BARISTA) {
+        if (!confirm('Cancel this order? The cashier will no longer see it.')) return;
+      } else {
+        reason = prompt('Reject this bar order? Reason (optional):', '');
+        if (reason === null) return;
+      }
+      const run = (pin) => api(`/api/bar-orders/${b.id}/cancel`, { method: 'POST', body: { pin, reason: reason || null, station: STATION } });
+      try {
+        const done = orderPins
+          ? await askPin({ title: IS_BARISTA ? 'Barista PIN' : 'Cashier PIN', hint: IS_BARISTA ? 'Cancel the order you sent' : 'Reject this bar order', onPin: run })
+          : await run(null);
+        if (!done) return;
+        showToast(IS_BARISTA ? 'Order cancelled' : 'Bar order rejected');
+        loadBar();
+      } catch (err) {
+        showToast(err.status ? err.message : 'No connection. Try again when the internet is back.');
+      }
+    }
+
+    document.addEventListener('click', (e) => {
+      const take = e.target.closest('[data-bar-take]');
+      const cancel = e.target.closest('[data-bar-cancel]');
+      const b = barOrders.find((x) => x.id === Number(take?.dataset.barTake ?? cancel?.dataset.barCancel));
+      if (!b) return;
+      if (take) takeBarOrder(b);
+      else cancelBarOrder(b);
     });
 
     let sendingPending = false;
@@ -1269,7 +1472,7 @@
             <div class="rc-foot">
               <span class="rc-meta">${meta}</span>
               <button class="btn small" data-print="${o.id}">Print</button>
-              ${voided ? '' : `
+              ${voided || o.station !== STATION ? '' : `
                 <button class="btn small" data-seat="${o.id}">Table</button>
                 <button class="btn small" data-comment="${o.id}">Comment</button>
                 <button class="btn small" data-edit="${o.id}">Edit</button>
@@ -1410,7 +1613,8 @@
         ${heading}
         ${reprint ? '<div class="r-center">REPRINT</div>' : ''}
         ${r.table ? `<div class="r-center r-table">${esc(r.table.name)} · ${r.table.guests} guest${r.table.guests === 1 ? '' : 's'}</div>` : ''}
-        ${r.staff_name ? `<div class="r-center">${IS_BARISTA ? 'Barista' : 'Cashier'}: ${esc(r.staff_name)}</div>` : ''}
+        ${r.sent_by_name ? `<div class="r-center">Barista: ${esc(r.sent_by_name)}</div>` : ''}
+        ${r.staff_name ? `<div class="r-center">${r.station === 'barista' ? 'Barista' : 'Cashier'}: ${esc(r.staff_name)}</div>` : ''}
         ${r.edit_count ? '<div class="r-center">Edited after sale</div>' : ''}
         ${r.offline ? '<div class="r-center">Saved offline · number given when sent</div>' : ''}
         <hr>
@@ -1548,6 +1752,7 @@
       addons = data.addons ?? [];
       discounts = data.discounts ?? [];
       taxRate = data.taxRate;
+      orderPins = data.orderPins !== false;
       if (data.receipt) receiptInfo = data.receipt;
       // Drop anything from a new sale that is no longer on the menu or was just marked unavailable.
       if (!editing) {
@@ -1590,6 +1795,11 @@
       $('who').hidden = false;
       $('logout').textContent = `Switch cashier (${me.name})`;
     }).catch(() => {});
+    $('bar-tab').hidden = IS_BARISTA;
+    $('bar-sent').hidden = !IS_BARISTA;
+    loadBar();
+    socket.on('bar.updated', loadBar);
+    socket.on('connect', loadBar);
     socket.on('menu.updated', loadMenu); // an item was requested, approved or rejected, or add-ons / discounts changed
     socket.on('floor.updated', loadFloor);
     socket.on('connect', loadFloor);

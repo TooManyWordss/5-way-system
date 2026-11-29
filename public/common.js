@@ -51,6 +51,7 @@ async function api(path, { method = 'GET', body } = {}) {
     // err.status tells "server said no" apart from "couldn't reach the server" (no status).
     const err = new Error(data.error || `Request failed (${res.status})`);
     err.status = res.status;
+    err.code = data.code; // 'pin': the staff PIN was missing, wrong or not allowed here
     throw err;
   }
   return data;
@@ -206,3 +207,101 @@ function minutesText(fromIso, toIso = new Date().toISOString()) {
 
 // "Extra shot, No onions"
 const addonText = (addons) => addons.map((a) => a.name).join(', ');
+
+// ----- Staff PIN -----
+// A number pad asking for a staff member's 4-digit PIN. onPin(pin) does the step the PIN confirms and
+// resolves when it's done (the pad closes). If it throws an error with code 'pin' (wrong PIN, or a PIN
+// from the wrong role), the pad stays open and shows why. Other errors close the pad and are passed on.
+// Resolves with onPin's result, or null if cancelled.
+function askPin({ title = 'Enter your PIN', hint = '', onPin }) {
+  let dialog = document.getElementById('pin-pad');
+  if (!dialog) {
+    dialog = document.createElement('dialog');
+    dialog.id = 'pin-pad';
+    dialog.className = 'sheet pin-sheet';
+    dialog.setAttribute('aria-labelledby', 'pin-pad-title');
+    dialog.innerHTML = `
+      <div class="sheet-body">
+        <h2 id="pin-pad-title"></h2>
+        <p class="hint pin-hint"></p>
+        <div class="pin-dots" role="img" aria-label="PIN digits entered"><i></i><i></i><i></i><i></i></div>
+        <p class="status error pin-error" role="alert"></p>
+        <div class="pin-keys">
+          ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button type="button" data-key="${n}">${n}</button>`).join('')}
+          <button type="button" data-key="cancel" class="pin-cancel">Cancel</button>
+          <button type="button" data-key="0">0</button>
+          <button type="button" data-key="back" aria-label="Delete">⌫</button>
+        </div>
+      </div>`;
+    document.body.append(dialog);
+  }
+  let typed = ''; // never put in a text field, so the iPad keyboard doesn't cover the pad
+  const dots = [...dialog.querySelectorAll('.pin-dots i')];
+  const error = dialog.querySelector('.pin-error');
+  dialog.querySelector('#pin-pad-title').textContent = title;
+  dialog.querySelector('.pin-hint').textContent = hint;
+  error.textContent = '';
+
+  return new Promise((resolve, reject) => {
+    let busy = false;
+    const show = () => dots.forEach((d, i) => d.classList.toggle('on', i < typed.length));
+    const finish = (fn, value) => {
+      typed = '';
+      dialog.removeEventListener('click', onClick);
+      dialog.removeEventListener('keydown', onKey);
+      dialog.removeEventListener('cancel', onCancel);
+      if (dialog.open) dialog.close();
+      fn(value);
+    };
+    async function submit() {
+      if (busy || typed.length !== 4) return;
+      busy = true;
+      dialog.classList.add('busy');
+      try {
+        finish(resolve, await onPin(typed));
+      } catch (err) {
+        if (err.code === 'pin') {
+          error.textContent = err.message;
+          typed = '';
+          show();
+          dialog.classList.add('shake');
+          setTimeout(() => dialog.classList.remove('shake'), 400);
+        } else {
+          finish(reject, err);
+        }
+      } finally {
+        busy = false;
+        dialog.classList.remove('busy');
+      }
+    }
+    function press(key) {
+      if (busy) return;
+      if (key === 'cancel') return finish(resolve, null);
+      if (key === 'back') typed = typed.slice(0, -1);
+      else if (typed.length < 4) typed += key;
+      error.textContent = '';
+      show();
+      submit();
+    }
+    function onClick(e) {
+      const key = e.target.closest('[data-key]')?.dataset.key;
+      if (key) press(key);
+    }
+    // A keyboard works too (the owner's laptop, a till with a keyboard).
+    function onKey(e) {
+      if (/^\d$/.test(e.key)) press(e.key);
+      else if (e.key === 'Backspace') press('back');
+      else return;
+      e.preventDefault();
+    }
+    function onCancel(e) {
+      e.preventDefault();
+      if (!busy) finish(resolve, null);
+    }
+    dialog.addEventListener('click', onClick);
+    dialog.addEventListener('keydown', onKey);
+    dialog.addEventListener('cancel', onCancel);
+    show();
+    dialog.showModal();
+  });
+}

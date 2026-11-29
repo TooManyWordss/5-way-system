@@ -453,11 +453,69 @@ addMissingColumns('order_items', {
 });
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_seating ON orders(seating_id)');
 
+// ---------- Staff PINs ----------
+// Each staff member has a personal 4-digit PIN that only works for their own role: a kitchen PIN can't open the
+// POS, a barista PIN can't confirm a sale. The barista bar sends orders to the cashier (bar_orders); the
+// cashier takes the money and confirms them. Every use of a PIN, and every wrong one, goes in pin_log.
+addMissingColumns('staff', { pin_hash: 'TEXT' }); // HMAC of the PIN; NULL until the owner sets one
+addMissingColumns('orders', {
+  sent_from: 'TEXT',      // 'barista' when the bar sent it to the cashier
+  sent_by_id: 'INTEGER',  // the barista who sent it
+  sent_by_name: 'TEXT',
+  bar_order_id: 'INTEGER',
+});
+db.exec(`
+  CREATE TABLE IF NOT EXISTS bar_orders (
+    id             INTEGER PRIMARY KEY,
+    client_id      TEXT    NOT NULL UNIQUE,
+    created_at     TEXT    NOT NULL,
+    business_date  TEXT    NOT NULL,
+    staff_id       INTEGER,
+    staff_name     TEXT,
+    customer       TEXT,                       -- optional name so the cashier knows whose it is
+    items          TEXT    NOT NULL,           -- JSON [{ menuItemId, qty, addons, note }] as the bar sent it
+    discount       TEXT,                       -- JSON { id, ref, holder } or NULL
+    table_choice   TEXT,                       -- JSON { tableId, mode, guests, … } or NULL
+    total_cents    INTEGER NOT NULL,           -- at today's prices when sent; the cashier's sale is what counts
+    status         TEXT    NOT NULL DEFAULT 'waiting', -- waiting | confirmed | cancelled
+    order_id       INTEGER,
+    closed_at      TEXT,
+    closed_by      TEXT,
+    cancel_reason  TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_bar_orders_date ON bar_orders(business_date);
+
+  CREATE TABLE IF NOT EXISTS pin_log (
+    id            INTEGER PRIMARY KEY,
+    at            TEXT    NOT NULL,
+    business_date TEXT    NOT NULL,
+    staff_id      INTEGER,                     -- NULL when the PIN matched nobody
+    staff_name    TEXT,
+    staff_role    TEXT,                        -- the PIN owner's role
+    screen        TEXT    NOT NULL,            -- the screen it was typed on: pos | barista | kitchen | inventory
+    action        TEXT    NOT NULL,            -- sign-in | sale | bar-order | bar-cancel | bar-reject
+    result        TEXT    NOT NULL,            -- ok | wrong | denied (right PIN, wrong role)
+    order_id      INTEGER,
+    detail        TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_pin_log_date ON pin_log(business_date);
+`);
+
 const getSetting = (key, fallback) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? fallback;
 const setSetting = (key, value) =>
   db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
 // The owner's password always works, so the owner can never be locked out.
 const pinAllowed = (role) => role === 'admin' || getSetting(`pin_${role}`, '1') === '1';
+// Whether sales and bar orders need a staff PIN. On unless the owner turns it off.
+const orderPinsRequired = () => getSetting('order_pins', '1') === '1';
+
+// PINs are stored as an HMAC with a random key kept in the database, so the same PIN gives the same hash
+// (that's how a typed PIN finds its owner) but the table alone doesn't list the PINs.
+if (!getSetting('pin_key', null)) setSetting('pin_key', crypto.randomBytes(32).toString('hex'));
+const hashPin = (pin) => crypto.createHmac('sha256', getSetting('pin_key')).update(String(pin)).digest('hex');
+const isPin = (pin) => typeof pin === 'string' && /^\d{4}$/.test(pin);
+const staffByPin = (pin) =>
+  isPin(pin) ? db.prepare('SELECT id, name, role FROM staff WHERE pin_hash = ? AND active = 1').get(hashPin(pin)) ?? null : null;
 
 if (db.prepare('SELECT COUNT(*) AS n FROM menu_items').get().n === 0) {
   // Sample café menu in pesos. Bottled drinks skip the kitchen.
@@ -488,6 +546,18 @@ if (db.prepare('SELECT COUNT(*) AS n FROM menu_items').get().n === 0) {
   );
   for (const [name, category, pesos, kitchen] of seed) insert.run(name, category, pesos * 100, kitchen);
 }
+
+// A database made by an older build may already have floor_tables without these columns.
+addMissingColumns('floor_tables', {
+  name: "TEXT NOT NULL DEFAULT ''",
+  kind: "TEXT NOT NULL DEFAULT 'table'",
+  seats: 'INTEGER NOT NULL DEFAULT 4',
+  x: 'REAL NOT NULL DEFAULT 0',
+  y: 'REAL NOT NULL DEFAULT 0',
+  w: 'REAL NOT NULL DEFAULT 100',
+  h: 'REAL NOT NULL DEFAULT 100',
+  active: 'INTEGER NOT NULL DEFAULT 1',
+});
 
 // A starting floor plan, add-ons and discounts, once. The owner changes them in the admin panel;
 // removing them all doesn't bring the samples back.
@@ -667,8 +737,10 @@ function restore(changes) {
 // With a station, only that till's receipts (the cashier and barista each see their own).
 function dayReport(date = localDate(), station = null) {
   const [from, to] = dayRange(date);
-  const only = station ? ' AND station = ?' : '';
-  const range = station ? [from, to, station] : [from, to];
+  // The bar's view also lists the orders it sent to the cashier (the cashier took the money, so they're cashier receipts).
+  const onlyOf = (o = '') => (station === 'barista' ? ` AND (${o}station = 'barista' OR ${o}sent_from = 'barista')` : station ? ` AND ${o}station = ?` : '');
+  const only = onlyOf();
+  const range = station && station !== 'barista' ? [from, to, station] : [from, to];
   const summary = db
     .prepare(
       `SELECT COALESCE(SUM(status = 'paid'), 0)                                                    AS order_count,
@@ -686,7 +758,7 @@ function dayReport(date = localDate(), station = null) {
     .prepare(
       `SELECT MAX(oi.name) AS name, SUM(oi.qty) AS qty, SUM(oi.qty * oi.unit_price_cents) AS revenue_cents
          FROM order_items oi JOIN orders o ON o.id = oi.order_id
-        WHERE o.created_at >= ? AND o.created_at < ? AND o.status = 'paid'${station ? ' AND o.station = ?' : ''}
+        WHERE o.created_at >= ? AND o.created_at < ? AND o.status = 'paid'${onlyOf('o.')}
         GROUP BY oi.menu_item_id
         ORDER BY qty DESC, revenue_cents DESC`
     )
@@ -742,8 +814,6 @@ for (const [role, page] of Object.entries(PAGE)) {
 app.post('/api/login', (req, res) => {
   const { role, secret } = req.body ?? {};
   if (!isRole(role)) return res.status(400).json({ error: 'Unknown screen' });
-  if (!pinAllowed(role)) return res.status(403).json({ error: 'PIN sign-in is turned off. Use Face ID or fingerprint.' });
-  if (!SECRETS[role]) return res.status(403).json({ error: 'No PIN is set for this screen. Use Face ID or fingerprint, or ask the owner.' });
 
   const key = `${req.ip}|${role}`;
   const failure = loginFailures.get(key);
@@ -751,11 +821,33 @@ app.post('/api/login', (req, res) => {
     const minutes = Math.ceil((failure.lockedUntil - Date.now()) / 60_000);
     return res.status(429).json({ error: `Too many wrong attempts. Try again in ${minutes} min.` });
   }
-
-  if (typeof secret !== 'string' || !safeEqual(secret, SECRETS[role])) {
+  const fail = (status, error) => {
     const count = (failure?.count ?? 0) + 1;
     loginFailures.set(key, count >= 5 ? { count: 0, lockedUntil: Date.now() + 5 * 60_000 } : { count });
-    return res.status(401).json({ error: role === 'admin' ? 'Wrong password' : 'Wrong PIN' });
+    return res.status(status).json({ error });
+  };
+
+  // A staff member's own 4-digit PIN opens their own screen only.
+  const staff = role !== 'admin' ? staffByPin(secret) : null;
+  if (staff) {
+    if (staff.role !== role) {
+      logPin({ role }, staff, 'sign-in', 'denied', null, `Tried to open the ${screenName(role)}`);
+      return fail(403, `That PIN is for the ${screenName(staff.role)}. It can't open the ${screenName(role)}.`);
+    }
+    loginFailures.delete(key);
+    logPin({ role }, staff, 'sign-in', 'ok');
+    logActivity({ role, staff }, 'signed.in', `${staff.name} signed in with their PIN`);
+    startSession(req, res, role, staff.id);
+    return res.json({ role, home: `/${role}`, name: staff.name });
+  }
+
+  const shared = pinAllowed(role) && SECRETS[role];
+  if (typeof secret !== 'string' || !shared || !safeEqual(secret, SECRETS[role])) {
+    if (role !== 'admin' && isPin(secret)) logPin({ role }, null, 'sign-in', 'wrong');
+    if (!shared && !isPin(secret)) {
+      return res.status(403).json({ error: 'The shared PIN is turned off for this screen. Use your own 4-digit PIN, Face ID or fingerprint.' });
+    }
+    return fail(401, role === 'admin' ? 'Wrong password' : 'Wrong PIN');
   }
 
   loginFailures.delete(key);
@@ -779,6 +871,42 @@ app.use('/api/admin', requireRole('admin'));
 // public key saved when the device was registered. Browsers allow this on HTTPS (or localhost) only.
 
 const ROLE_LABEL = { admin: 'Owner', pos: 'Cashier', barista: 'Barista', kitchen: 'Kitchen', inventory: 'Inventory' };
+const screenName = (role) => (role === 'admin' ? 'admin panel' : `${ROLE_LABEL[role].toLowerCase()} screen`);
+
+// One line of the PIN history the owner reads. `req.role` is the screen it was typed on.
+function logPin(req, staff, action, result, orderId = null, detail = null) {
+  const now = new Date();
+  db.prepare(
+    `INSERT INTO pin_log (at, business_date, staff_id, staff_name, staff_role, screen, action, result, order_id, detail)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(now.toISOString(), localDate(now), staff?.id ?? null, staff?.name ?? null, staff?.role ?? null, req.role, action, result, orderId, detail);
+  io.to('admin').emit('pin.used');
+}
+
+// Checks the PIN typed to confirm a step. `needed` is the role whose PIN it must be: a cashier confirms sales,
+// a barista sends bar orders. Wrong PINs count toward a 5-minute lock, like the login page.
+const pinError = (status, message) => Object.assign(httpError(status, message), { pin: true });
+function checkPin(req, pin, needed, action, detail = null) {
+  if (pin == null || pin === '') throw pinError(403, `Enter your ${ROLE_LABEL[needed].toLowerCase()} PIN`);
+  const key = `${req.ip}|staff-pin`;
+  const failure = loginFailures.get(key);
+  if (failure?.lockedUntil > Date.now()) {
+    throw pinError(429, `Too many wrong PINs. Try again in ${Math.ceil((failure.lockedUntil - Date.now()) / 60_000)} min.`);
+  }
+  const refuse = (who, result, message) => {
+    const count = (failure?.count ?? 0) + 1;
+    loginFailures.set(key, count >= 5 ? { count: 0, lockedUntil: Date.now() + 5 * 60_000 } : { count });
+    logPin(req, who, action, result, null, detail);
+    throw pinError(403, message);
+  };
+  const staff = staffByPin(pin);
+  if (!staff) refuse(null, 'wrong', 'Wrong PIN');
+  if (staff.role !== needed) {
+    refuse(staff, 'denied', `That PIN is ${staff.name}'s (${ROLE_LABEL[staff.role]}). Only a ${ROLE_LABEL[needed].toLowerCase()}'s own PIN works here.`);
+  }
+  loginFailures.delete(key);
+  return staff;
+}
 
 // Passkeys belong to one web address. RP_ID / RP_ORIGIN override it when needed.
 function relyingParty(req) {
@@ -839,7 +967,8 @@ app.get('/api/login-options', (req, res) => {
         WHERE (p.role = ? OR p.role = 'admin') AND (p.staff_id IS NULL OR s.active = 1)`
     )
     .get(role);
-  res.json({ pin: pinAllowed(role) && !!SECRETS[role], passkeys: n > 0 });
+  const staffPins = role !== 'admin' && !!db.prepare('SELECT 1 FROM staff WHERE role = ? AND active = 1 AND pin_hash IS NOT NULL').get(role);
+  res.json({ pin: (pinAllowed(role) && !!SECRETS[role]) || staffPins, passkeys: n > 0 });
 });
 
 // Who is signed in on this device.
@@ -966,7 +1095,7 @@ app.post('/api/passkeys/login', async (req, res) => {
 app.get('/api/admin/security', (req, res) => {
   const staff = db
     .prepare(
-      `SELECT s.id, s.name, s.role, s.created_at, COUNT(p.id) AS passkeys, MAX(p.last_used_at) AS last_used_at
+      `SELECT s.id, s.name, s.role, s.created_at, s.pin_hash IS NOT NULL AS has_pin, COUNT(p.id) AS passkeys, MAX(p.last_used_at) AS last_used_at
          FROM staff s LEFT JOIN passkeys p ON p.staff_id = s.id
         WHERE s.active = 1 GROUP BY s.id ORDER BY s.role, s.name`
     )
@@ -974,7 +1103,64 @@ app.get('/api/admin/security', (req, res) => {
   const passkeys = db
     .prepare('SELECT id, staff_id, role, device, created_at, last_used_at FROM passkeys ORDER BY created_at')
     .all();
-  res.json({ staff, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!SECRETS[role]])) });
+  res.json({ staff, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!SECRETS[role]])),
+    orderPins: orderPinsRequired() });
+});
+
+// A PIN must be 4 digits, belong to one person only, and not be one of the shared screen PINs.
+function pinProblem(pin, staffId) {
+  if (!isPin(pin)) return 'A PIN is exactly 4 digits';
+  if (Object.values(SECRETS).some((secret) => secret === pin)) return "That's a shared screen PIN. Choose another.";
+  const owner = db.prepare('SELECT name FROM staff WHERE pin_hash = ? AND active = 1 AND id != ?').get(hashPin(pin), staffId);
+  return owner ? `${owner.name} already uses that PIN. Choose another.` : null;
+}
+function randomPin(staffId) {
+  for (;;) {
+    const pin = String(crypto.randomInt(0, 10_000)).padStart(4, '0');
+    if (!pinProblem(pin, staffId)) return pin;
+  }
+}
+function setStaffPin(staffId, pin) {
+  db.prepare('UPDATE staff SET pin_hash = ? WHERE id = ?').run(hashPin(pin), staffId);
+}
+
+// Set or change someone's PIN. Leave `pin` out to have one made up. The PIN is shown to the owner once.
+app.post('/api/admin/staff/:id/pin', (req, res) => {
+  const staff = db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').get(Number(req.params.id));
+  if (!staff) return res.status(404).json({ error: 'Staff member not found' });
+  const pin = req.body?.pin ? String(req.body.pin).trim() : randomPin(staff.id);
+  const problem = pinProblem(pin, staff.id);
+  if (problem) return res.status(400).json({ error: problem });
+  setStaffPin(staff.id, pin);
+  logActivity(req, 'staff.pin', `${staff.pin_hash ? 'Changed' : 'Set'} ${staff.name}'s PIN`);
+  res.json({ name: staff.name, role: staff.role, pin });
+});
+
+// Turn the PIN step for sales and bar orders on or off.
+app.post('/api/admin/order-pins', (req, res) => {
+  if (typeof req.body?.on !== 'boolean') return res.status(400).json({ error: 'on must be true or false' });
+  setSetting('order_pins', req.body.on ? '1' : '0');
+  io.to(['pos', 'barista']).emit('menu.updated');
+  logActivity(req, 'settings.changed', req.body.on ? 'Staff PINs are now needed for sales and bar orders' : 'Turned off staff PINs for sales and bar orders');
+  res.json({ orderPins: orderPinsRequired() });
+});
+
+// Every time a staff PIN was used (or a wrong one typed) on one day, newest first, and a count per person.
+app.get('/api/admin/pin-log', (req, res) => {
+  const date = isDate(req.query.date) ? req.query.date : localDate();
+  const entries = db.prepare(
+    `SELECT l.*, o.station, o.receipt_no FROM pin_log l LEFT JOIN orders o ON o.id = l.order_id
+      WHERE l.business_date = ? ORDER BY l.id DESC`
+  ).all(date).map((l) => ({ ...l, receipt_label: l.receipt_no ? receiptLabel(l) : null }));
+  const people = db.prepare(
+    `SELECT staff_id, MAX(staff_name) AS name, MAX(staff_role) AS role,
+            SUM(result = 'ok') AS uses, SUM(result = 'ok' AND action = 'sign-in') AS sign_ins,
+            SUM(result = 'ok' AND action = 'sale') AS sales, SUM(result = 'ok' AND action = 'bar-order') AS bar_orders,
+            SUM(result = 'denied') AS denied, MIN(at) AS first_at, MAX(at) AS last_at
+       FROM pin_log WHERE business_date = ? AND staff_id IS NOT NULL GROUP BY staff_id ORDER BY name`
+  ).all(date);
+  const wrong = db.prepare("SELECT COUNT(*) AS n FROM pin_log WHERE business_date = ? AND result = 'wrong'").get(date).n;
+  res.json({ date, entries, people, wrong });
 });
 
 app.post('/api/admin/staff', (req, res) => {
@@ -986,8 +1172,10 @@ app.post('/api/admin/staff', (req, res) => {
     return res.status(400).json({ error: `${name} is already on the staff list` });
   }
   const id = Number(db.prepare('INSERT INTO staff (name, role, created_at) VALUES (?, ?, ?)').run(name, role, new Date().toISOString()).lastInsertRowid);
+  const pin = randomPin(id); // everyone starts with a PIN; the owner can change it
+  setStaffPin(id, pin);
   logActivity(req, 'staff.added', `Added ${name} (${ROLE_LABEL[role]})`);
-  res.status(201).json({ id, name, role, ...makeSetupCode(id) });
+  res.status(201).json({ id, name, role, pin, ...makeSetupCode(id) });
 });
 
 app.post('/api/admin/staff/:id/code', (req, res) => {
@@ -1049,6 +1237,7 @@ app.get('/api/menu', (req, res) => {
     pending,
     addons: activeAddons(),
     discounts: activeDiscounts(),
+    orderPins: orderPinsRequired(), // the till asks for a staff PIN before a sale or bar order
   });
 });
 
@@ -1467,21 +1656,26 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const existing = db.prepare('SELECT id FROM orders WHERE client_id = ?').get(clientId);
   if (existing) return res.json(loadOrder(existing.id));
 
-  // Prices come from the database, never from the client.
-  const lines = [];
-  const rungUpAt = saleTime(createdAt);
-  for (const raw of items) {
-    const menuItem = findSellable.get(Number(raw?.menuItemId));
-    if (!menuItem) return res.status(400).json({ error: `Item ${raw?.menuItemId} is not on the menu` });
-    // A sale saved offline before the item ran out still goes through.
-    if (menuItem.unavailable_since && rungUpAt >= menuItem.unavailable_since) {
-      return res.status(400).json({ error: `${menuItem.name} is marked unavailable` });
-    }
-    if (!Number.isInteger(raw.qty) || raw.qty < 1 || raw.qty > 99) {
-      return res.status(400).json({ error: `Invalid quantity for ${menuItem.name}` });
-    }
-    lines.push({ menuItem, qty: raw.qty, ...readExtras(raw, menuItem) });
+  // The barista no longer takes money: the bar sends its orders to the cashier (POST /api/bar-orders).
+  if (station === 'barista') {
+    return res.status(400).json({ error: 'The bar sends its orders to the cashier, who takes the payment.' });
   }
+  // From the bar: the cashier is confirming an order a barista sent.
+  const bar = req.body?.barOrderId ? db.prepare('SELECT * FROM bar_orders WHERE id = ?').get(Number(req.body.barOrderId)) : null;
+  if (req.body?.barOrderId && !bar) return res.status(404).json({ error: 'That bar order was not found' });
+  if (bar && bar.status !== 'waiting') {
+    return res.status(409).json({ error: `That bar order was already ${bar.status === 'confirmed' ? 'paid' : 'cancelled'}` });
+  }
+
+  // Prices come from the database, never from the client.
+  const rungUpAt = saleTime(createdAt);
+  const lines = readOrderLines(items, rungUpAt);
+
+  // A cashier's own PIN confirms the sale, and the receipt is theirs.
+  const cashier = orderPinsRequired() || req.body?.pin
+    ? checkPin(req, req.body?.pin, 'pos', 'sale', bar ? `Bar order from ${bar.staff_name ?? 'the bar'}` : null)
+    : null;
+  const seller = cashier ?? req.staff;
 
   const discount = readDiscount(req.body?.discount);
   const { subtotal, discount: discountCents, tax, total } = totalsOf(lines.reduce((sum, l) => sum + l.unit * l.qty, 0), discount?.percent);
@@ -1523,10 +1717,18 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
              VALUES (?, ?, ?, ?, 'cash', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
           .run(clientId, station, next, rungUpAt, subtotal, tax, total, kitchenStatus, tendered,
-            tendered === null ? null : tendered - total, req.staff?.id ?? null, req.staff?.name ?? null, seatingId,
+            tendered === null ? null : tendered - total, seller?.id ?? null, seller?.name ?? null, seatingId,
             discount?.id ?? null, discount?.name ?? null, discount?.percent ?? null, discountCents, discount?.ref ?? null, discount?.holder ?? null)
           .lastInsertRowid
       );
+      if (bar) {
+        const taken = db.prepare(
+          "UPDATE bar_orders SET status = 'confirmed', order_id = ?, closed_at = ?, closed_by = ? WHERE id = ? AND status = 'waiting'"
+        ).run(orderId, new Date().toISOString(), seller?.name ?? ROLE_LABEL[req.role], bar.id);
+        if (!taken.changes) throw httpError(409, 'That bar order was just paid or cancelled on another till');
+        db.prepare("UPDATE orders SET sent_from = 'barista', sent_by_id = ?, sent_by_name = ?, bar_order_id = ? WHERE id = ?")
+          .run(bar.staff_id, bar.staff_name, bar.id, orderId);
+      }
       const insertItem = insertOrderItem();
       for (const l of lines) {
         insertItem.run(orderId, l.menuItem.id, l.menuItem.name, l.unit, l.qty, l.menuItem.sends_to_kitchen, JSON.stringify(l.addons), l.note, null);
@@ -1534,9 +1736,110 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
       return loadOrder(orderId);
     }, 'sale');
 
+  if (cashier) logPin(req, cashier, 'sale', 'ok', order.id,
+    `Receipt #${order.receipt_label} · ${money(order.total_cents)}${bar ? ` · bar order from ${bar.staff_name ?? 'the bar'}` : ''}`);
+  if (bar) {
+    logActivity({ role: req.role, staff: seller }, 'bar.confirmed',
+      `Confirmed bar order from ${bar.staff_name ?? 'the bar'} as receipt #${order.receipt_label} (${money(order.total_cents)})`, order.id);
+    announceBar();
+  }
   io.to(SELLER_ROOMS).emit('order.created', order);
   if (seat) announceFloor();
   res.status(201).json({ ...order, undo });
+});
+
+// The lines of a new order, priced from the database: [{ menuItem, qty, addons, note, unit }].
+function readOrderLines(items, at) {
+  if (!Array.isArray(items) || items.length === 0 || items.length > 60) throw httpError(400, 'Order has no items');
+  return items.map((raw) => {
+    const menuItem = findSellable.get(Number(raw?.menuItemId));
+    if (!menuItem) throw httpError(400, `Item ${raw?.menuItemId} is not on the menu`);
+    // A sale saved offline before the item ran out still goes through.
+    if (menuItem.unavailable_since && at >= menuItem.unavailable_since) throw httpError(400, `${menuItem.name} is marked unavailable`);
+    if (!Number.isInteger(raw.qty) || raw.qty < 1 || raw.qty > 99) throw httpError(400, `Invalid quantity for ${menuItem.name}`);
+    return { menuItem, qty: raw.qty, ...readExtras(raw, menuItem) };
+  });
+}
+
+// ---------- Bar orders: the barista sends, the cashier takes the money ----------
+
+const parseJson = (text, fallback = null) => { try { return text ? JSON.parse(text) : fallback; } catch { return fallback; } };
+
+// Today's bar orders, as the tills show them: waiting ones first, with item names and prices.
+function barOrdersToday() {
+  const rows = db.prepare(
+    `SELECT b.*, o.station, o.receipt_no FROM bar_orders b LEFT JOIN orders o ON o.id = b.order_id
+      WHERE b.business_date = ? ORDER BY (b.status = 'waiting') DESC, b.id DESC`
+  ).all(localDate());
+  return rows.map((b) => {
+    const items = parseJson(b.items, []);
+    return {
+      id: b.id, created_at: b.created_at, staff_name: b.staff_name, customer: b.customer, status: b.status,
+      total_cents: b.total_cents, closed_at: b.closed_at, closed_by: b.closed_by, cancel_reason: b.cancel_reason,
+      order_id: b.order_id, receipt_label: b.receipt_no ? receiptLabel(b) : null,
+      items, discount: parseJson(b.discount), table: parseJson(b.table_choice),
+      lines: items.map((i) => {
+        const m = db.prepare('SELECT name FROM menu_items WHERE id = ?').get(Number(i.menuItemId));
+        const addons = (i.addons ?? []).map((id) => findAddon.get(Number(id))?.name).filter(Boolean);
+        return { name: m?.name ?? 'Item', qty: i.qty, addons, note: i.note ?? null };
+      }),
+    };
+  });
+}
+const announceBar = () => io.to(['pos', 'barista', 'admin']).emit('bar.updated');
+
+app.get('/api/bar-orders', requireRole(...SELLERS), (req, res) => res.json(barOrdersToday()));
+
+// Barista -> cashier: the barista's PIN sends the order. Nothing is charged or sent to the kitchen until
+// the cashier confirms it.
+app.post('/api/bar-orders', requireRole('barista'), (req, res) => {
+  const { clientId, items } = req.body ?? {};
+  if (typeof clientId !== 'string' || !clientId || clientId.length > 100) return res.status(400).json({ error: 'clientId is required' });
+  const existing = db.prepare('SELECT id FROM bar_orders WHERE client_id = ?').get(clientId);
+  if (existing) return res.json(barOrdersToday().find((b) => b.id === existing.id) ?? { id: existing.id });
+
+  const now = new Date();
+  const lines = readOrderLines(items, now.toISOString());
+  const discount = readDiscount(req.body?.discount);
+  if (req.body?.table) planSeat(req.body.table, now.toISOString()); // check the table now; the cashier seats them
+  const barista = orderPinsRequired() || req.body?.pin ? checkPin(req, req.body?.pin, 'barista', 'bar-order') : null;
+  const sender = barista ?? req.staff;
+  const { total } = totalsOf(lines.reduce((sum, l) => sum + l.unit * l.qty, 0), discount?.percent);
+  const clean = lines.map((l) => ({ menuItemId: l.menuItem.id, qty: l.qty, addons: l.addons.map((a) => a.id), note: l.note }));
+  const id = Number(db.prepare(
+    `INSERT INTO bar_orders (client_id, created_at, business_date, staff_id, staff_name, customer, items, discount, table_choice, total_cents)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(clientId, now.toISOString(), localDate(now), sender?.id ?? null, sender?.name ?? null, cleanText(req.body?.customer, 40),
+    JSON.stringify(clean), discount ? JSON.stringify({ id: discount.id, ref: discount.ref, holder: discount.holder }) : null,
+    req.body?.table ? JSON.stringify(req.body.table) : null, total).lastInsertRowid);
+
+  const summary = lines.map((l) => `${l.qty}× ${l.menuItem.name}`).join(', ');
+  if (barista) logPin(req, barista, 'bar-order', 'ok', null, `Sent to the cashier: ${summary} (${money(total)})`);
+  logActivity({ role: req.role, staff: sender }, 'bar.sent', `Sent a bar order to the cashier: ${summary} (${money(total)})`);
+  announceBar();
+  res.status(201).json(barOrdersToday().find((b) => b.id === id));
+});
+
+// Cancel a waiting bar order: the barista who made a mistake, or the cashier when the customer doesn't pay.
+// Each needs their own PIN.
+app.post('/api/bar-orders/:id/cancel', requireRole(...SELLERS), (req, res) => {
+  const bar = db.prepare('SELECT * FROM bar_orders WHERE id = ?').get(Number(req.params.id));
+  if (!bar) return res.status(404).json({ error: 'That bar order was not found' });
+  if (bar.status !== 'waiting') return res.status(409).json({ error: `That bar order was already ${bar.status === 'confirmed' ? 'paid' : 'cancelled'}` });
+  const atBar = stationOf(req, req.body?.station) === 'barista';
+  const action = atBar ? 'bar-cancel' : 'bar-reject';
+  const who = orderPinsRequired() || req.body?.pin ? checkPin(req, req.body?.pin, atBar ? 'barista' : 'pos', action) : null;
+  const by = who ?? req.staff;
+  const reason = cleanText(req.body?.reason, 120);
+  const done = db.prepare(
+    "UPDATE bar_orders SET status = 'cancelled', closed_at = ?, closed_by = ?, cancel_reason = ? WHERE id = ? AND status = 'waiting'"
+  ).run(new Date().toISOString(), by?.name ?? ROLE_LABEL[req.role], reason, bar.id);
+  if (!done.changes) return res.status(409).json({ error: 'That bar order was just paid or cancelled on another till' });
+  const text = `${atBar ? 'Cancelled' : 'Rejected'} the bar order from ${bar.staff_name ?? 'the bar'} (${money(bar.total_cents)})${reason ? `: ${reason}` : ''}`;
+  if (who) logPin(req, who, action, 'ok', null, text);
+  logActivity({ role: req.role, staff: by }, atBar ? 'bar.cancelled' : 'bar.rejected', text);
+  announceBar();
+  res.json({ ok: true });
 });
 
 // Cashiers and baristas may change or void today's receipts from their own till; the owner may change any.
@@ -2508,7 +2811,7 @@ function announceUndo(req, changes) {
 }
 
 app.use((err, req, res, next) => {
-  if (err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: err.message });
+  if (err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: err.message, ...(err.pin ? { code: 'pin' } : {}) });
   console.error(err);
   res.status(500).json({ error: 'Server error' });
 });

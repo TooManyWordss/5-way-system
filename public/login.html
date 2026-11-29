@@ -63,7 +63,10 @@
 
     $('title').textContent = screen.title;
     $('label').textContent = screen.label;
-    if (screen.numeric) input.inputMode = 'numeric'; // number pad on the iPad
+    if (screen.numeric) {
+      input.inputMode = 'numeric'; // number pad on the iPad
+      input.placeholder = 'Your own 4-digit PIN';
+    }
 
     async function post(path, body) {
       const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });

@@ -11,7 +11,7 @@ POS (iPad) ──POST /api/orders──▶ server ──saves to SQLite──▶
 ## What each screen does
 
 - **POS** (cashier, iPad): search the menu, cash-only checkout in pesos with quick ₱1–₱1,000 buttons and change due, works offline. **Receipts** tab: edit or void today's receipts (the cashier is told what to give back or collect). **Today** tab: today's sales, receipts, voids and items sold. Staff can propose new menu items. **Availability** (next to the menu search, on the POS and Barista screens): tap items to mark them unavailable (sold out) or available again; every till updates at once, unavailable items are greyed out and can't be rung up, and tapping one offers to make it available.
-- **Barista** (coffee bar, its own tablet): the same till as the POS, kept separate. Its receipts are numbered B-0001, B-0002… (the cashier keeps 1001, 1002…), print with the bar's own title, a large order number to call out, and their own closing lines. The barista's Receipts and Today tabs show only the bar's sales, and each till can only edit or void its own receipts. The owner sees both in the admin panel, with bar receipts tagged *barista*.
+- **Barista** (coffee bar, its own tablet): builds the order on the same menu as the POS, then taps **Send to cashier** and enters their own PIN. The order waits on the POS's **Bar orders** tab; the cashier taps **Take payment**, takes the cash and confirms with their PIN. Nothing goes to the kitchen until it's paid. The barista's Receipts tab lists what they sent today (waiting, paid or cancelled) and they can cancel an order still waiting; the cashier can reject one. Paid bar orders are cashier receipts tagged *from the bar*, showing both the barista and the cashier. Older B-0001… receipts from before this change stay as they were.
 - **Inventory** (`/inventory`, its own screen and login): staff count items, add deliveries and take out what was used or thrown away, and can add new items with a reorder level. Items below their level are shown first, in red.
 - **Kitchen**: live tickets with a chime; edited tickets are tagged, voided ones disappear.
 - **Admin** (owner): **Inventory** section with a *To buy* list of everything below its reorder level, a live alert (and a phone/desktop notification if alerts are on) the moment an item drops below it, editable reorder levels, and recent stock changes; any day's sales, receipts (with void reasons and edit history) and activity log; daily performance for the last 30 days; approves new menu items.
@@ -123,6 +123,19 @@ Each cashier and kitchen worker can sign in as themselves, so every sale, edit a
 Removing a staff member signs them out everywhere straight away.
 
 > On a shared iPad, Face ID / Touch ID accepts any face or finger enrolled in *that iPad's* settings. Touch ID holds up to 5 fingers, so each cashier can add their own finger in iPad Settings. For strict one-person-one-key, give each person a fingerprint security key (e.g. YubiKey Bio) or let them sign in from their own phone.
+
+## Staff PINs and the PIN history
+
+Every staff member gets a personal **4-digit PIN** when the owner adds them (**Admin → Staff → Staff & sign-in**). It's shown once; **Change** sets a new one (type one or leave it empty to have one made up). PINs are unique and can't be the same as a shared screen PIN.
+
+- A PIN only works for its owner's role. A kitchen PIN opens only the kitchen screen; typed on the POS, barista or inventory login it's refused. The same goes for every role.
+- **Cashier:** every sale (and every bar order they confirm) needs a cashier's PIN. The receipt records that cashier.
+- **Barista:** sending an order to the cashier, or cancelling one, needs a barista's PIN.
+- **Rejecting a bar order** at the POS needs a cashier's PIN.
+- Five wrong PINs on one device lock PIN entry there for 5 minutes.
+- The owner can switch the sale/bar-order PIN step off in **Staff PINs** (for example until everyone has one). Sign-in by PIN keeps working.
+- **PIN history** (Admin → Staff) lists every PIN use for any day: who, on which screen, what they did (signed in, confirmed a sale and its receipt number, sent, cancelled or rejected a bar order), and wrong PINs or PINs used on the wrong screen in red. Tap a person to see only their entries.
+- Offline sales are saved with the PIN and checked when they're sent. If the PIN was wrong, the sale is held back with a warning on the till for the owner.
 
 ## Settings (`.env`)
 

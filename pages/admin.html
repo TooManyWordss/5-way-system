@@ -278,7 +278,7 @@
         <div>
           <h3 class="perf-sub">Staff</h3>
           <table>
-            <thead><tr><th>Name</th><th>Screen</th><th>Devices set up</th><th>Last sign-in</th><th></th></tr></thead>
+            <thead><tr><th>Name</th><th>Screen</th><th>PIN</th><th>Devices set up</th><th>Last sign-in</th><th></th></tr></thead>
             <tbody id="staff-rows"></tbody>
           </table>
           <form id="staff-form" class="staff-form" novalidate>
@@ -301,6 +301,10 @@
           <button id="owner-passkey" class="btn">Set up Face ID / Touch ID on this device</button>
           <p id="owner-status" class="status" role="status"></p>
 
+          <h3 class="perf-sub">Staff PINs</h3>
+          <p class="hint">Each person's 4-digit PIN only works for their own role: a kitchen PIN can't open the POS, and a barista PIN can't confirm a sale.</p>
+          <label class="toggle"><input type="checkbox" id="order-pins"> Cashier PIN for every sale, barista PIN to send an order to the cashier</label>
+
           <h3 class="perf-sub">Shared PINs</h3>
           <p class="hint">Turn these off once everyone has their own sign-in. Your owner password always works.</p>
           <label class="toggle"><input type="checkbox" id="pin-pos"> Allow the shared POS PIN</label>
@@ -309,6 +313,22 @@
           <label class="toggle"><input type="checkbox" id="pin-inventory"> Allow the shared inventory PIN</label>
         </div>
       </div>
+    </section>
+
+    <section class="panel pin-history" aria-labelledby="pin-history-heading" data-print="staff" data-tab="staff">
+      <h2 id="pin-history-heading">PIN history <span id="pin-count" class="pill"></span></h2>
+      <p class="hint">Every time a staff PIN was used: signing in, confirming a sale, sending or cancelling a bar order. Wrong PINs, and PINs used on the wrong screen, are in red.</p>
+      <nav class="day-nav" aria-label="Choose a day for the PIN history">
+        <button id="pin-prev" class="btn small" type="button" aria-label="Previous day">‹</button>
+        <input id="pin-date" type="date" aria-label="Day">
+        <button id="pin-next" class="btn small" type="button" aria-label="Next day">›</button>
+        <button id="pin-today" class="btn small" type="button">Today</button>
+      </nav>
+      <div id="pin-people" class="pin-people"></div>
+      <table class="pin-log">
+        <thead><tr><th>Time</th><th>Person</th><th>Screen</th><th>What</th><th>Result</th><th>Details</th></tr></thead>
+        <tbody id="pin-rows"></tbody>
+      </table>
     </section>
     <section id="inventory" class="panel" aria-labelledby="inventory-heading" data-print="inventory" data-tab="inventory">
       <h2 id="inventory-heading">Inventory <span id="inv-count" class="pill"></span>
@@ -416,7 +436,8 @@
       }
       if (o.tax_cents) extra.push(`<li><span>Tax</span><span>${money(o.tax_cents)}</span></li>`);
       extra.push(`<li><strong>Total</strong><strong>${money(o.total_cents)}</strong></li>`);
-      if (o.staff_name) extra.push(`<li><span>Rung up by</span><span>${esc(o.staff_name)}</span></li>`);
+      if (o.sent_by_name) extra.push(`<li><span>Sent from the bar by</span><span>${esc(o.sent_by_name)}</span></li>`);
+      if (o.staff_name) extra.push(`<li><span>${o.sent_by_name ? 'Paid at the cashier, confirmed by' : 'Rung up by'}</span><span>${esc(o.staff_name)}</span></li>`);
       if (o.cash_tendered_cents != null) {
         extra.push(`<li><span>Cash received · change</span><span>${money(o.cash_tendered_cents)} · ${money(o.change_cents)}</span></li>`);
       }
@@ -456,7 +477,7 @@
             const kitchen = ['none', 'cancelled'].includes(o.kitchen_status) ? '—' : `<span class="pill ${o.kitchen_status}">${o.kitchen_status}</span>`;
             const row = `
               <tr class="receipt ${fresh ? 'fresh' : ''} ${voided ? 'voided' : ''}" data-id="${o.id}">
-                <td>#${label(o)}${o.station === 'barista' ? ' <span class="pill">barista</span>' : ''}${o.table ? ` <span class="pill table-pill">${esc(o.table.name)}</span>` : ''}</td>
+                <td>#${label(o)}${o.station === 'barista' ? ' <span class="pill">barista</span>' : ''}${o.sent_from === 'barista' ? ' <span class="pill">from the bar</span>' : ''}${o.table ? ` <span class="pill table-pill">${esc(o.table.name)}</span>` : ''}</td>
                 <td>${timeOf(o.created_at)}</td>
                 <td class="num">${itemCount}</td>
                 <td>${status}</td>
@@ -1134,14 +1155,17 @@
             return `<tr>
               <td><strong>${esc(m.name)}</strong></td>
               <td>${SCREEN_NAME[m.role]}</td>
+              <td class="pin-cell">${m.has_pin ? '<span class="pill done">set</span>' : '<span class="pill new">not set</span>'}
+                <button class="btn small" data-pin="${m.id}">${m.has_pin ? 'Change' : 'Set PIN'}</button></td>
               <td>${devices.length ? `<ul class="device-list compact">${devices.map(deviceItem).join('')}</ul>` : '<span class="pill new">not set up</span>'}</td>
               <td>${lastSeen(m.last_used_at)}</td>
               <td class="num"><button class="btn small" data-code="${m.id}">Setup code</button>
                 <button class="btn small danger-outline" data-remove-staff="${m.id}">Remove</button></td>
             </tr>`;
           }).join('')
-        : '<tr><td colspan="5" class="empty">No staff yet. Add each cashier, barista, kitchen and inventory worker below.</td></tr>';
+        : '<tr><td colspan="6" class="empty">No staff yet. Add each cashier, barista, kitchen and inventory worker below.</td></tr>';
 
+      $('order-pins').checked = security.orderPins;
       const owner = passkeys.filter((p) => p.role === 'admin');
       $('owner-devices').innerHTML = owner.length ? owner.map(deviceItem).join('') : '<li class="muted">Password only so far</li>';
       for (const role of ['pos', 'barista', 'kitchen', 'inventory']) {
@@ -1159,9 +1183,18 @@
       } catch {}
     }
 
-    function showSetupCode({ name, code, expiresAt }) {
+    // The PIN is only shown here, once. Tell the person and hide it.
+    const pinBlock = (name, pin) => `
+        <div>PIN for <strong>${esc(name)}</strong></div>
+        <div class="code">${esc(pin)}</div>
+        <div class="hint">Give this to ${esc(name)} privately. It's shown only now; use <em>Change</em> to make a new one.</div>`;
+    function showPin({ name, pin }) {
       $('setup-code').hidden = false;
-      $('setup-code').innerHTML = `
+      $('setup-code').innerHTML = `${pinBlock(name, pin)}<button class="link" data-hide-code>Hide</button>`;
+    }
+    function showSetupCode({ name, code, expiresAt, pin }) {
+      $('setup-code').hidden = false;
+      $('setup-code').innerHTML = `${pin ? pinBlock(name, pin) + '<hr>' : ''}
         <div>Setup code for <strong>${esc(name)}</strong></div>
         <div class="code">${code.slice(0, 4)} ${code.slice(4)}</div>
         <div class="hint">On the tablet, open the login page → <em>First time on this device? Set it up</em> → type this code → use Face ID or fingerprint.
@@ -1189,7 +1222,16 @@
     $('staff-rows').addEventListener('click', async (e) => {
       const codeBtn = e.target.closest('[data-code]');
       const removeBtn = e.target.closest('[data-remove-staff]');
+      const pinBtn = e.target.closest('[data-pin]');
       try {
+        if (pinBtn) {
+          const member = security.staff.find((m) => m.id === Number(pinBtn.dataset.pin));
+          const typed = prompt(`New 4-digit PIN for ${member.name}.\nLeave empty to have one made up.`, '');
+          if (typed === null) return;
+          if (typed.trim() && !/^\d{4}$/.test(typed.trim())) return ($('staff-error').textContent = 'A PIN is exactly 4 digits.');
+          showPin(await api(`/api/admin/staff/${member.id}/pin`, { method: 'POST', body: typed.trim() ? { pin: typed.trim() } : {} }));
+          loadSecurity();
+        }
         if (codeBtn) showSetupCode(await api(`/api/admin/staff/${codeBtn.dataset.code}/code`, { method: 'POST' }));
         if (removeBtn) {
           const member = security.staff.find((m) => m.id === Number(removeBtn.dataset.removeStaff));
@@ -1231,6 +1273,72 @@
           : err.name === 'NotAllowedError' ? 'Cancelled.' : err.message;
       }
     });
+
+    $('order-pins').addEventListener('change', async (e) => {
+      const on = e.target.checked;
+      if (on && !security.staff.some((m) => m.role === 'pos' && m.has_pin)) {
+        if (!confirm('No cashier has a PIN yet, so nobody could complete a sale. Turn it on anyway?')) return (e.target.checked = false);
+      }
+      try {
+        security.orderPins = (await api('/api/admin/order-pins', { method: 'POST', body: { on } })).orderPins;
+        showToast(on ? 'Sales and bar orders now need a staff PIN' : 'Staff PINs are no longer needed for sales');
+      } catch (err) {
+        e.target.checked = !on;
+        showToast(err.message);
+      }
+    });
+
+    // ===== PIN history =====
+    const PIN_ACTION = { 'sign-in': 'Signed in', sale: 'Confirmed a sale', 'bar-order': 'Sent a bar order', 'bar-cancel': 'Cancelled a bar order', 'bar-reject': 'Rejected a bar order' };
+    const PIN_RESULT = { ok: 'OK', wrong: 'Wrong PIN', denied: 'Wrong screen' };
+    let pinDate = null; // null = today
+    let pinPerson = null; // staff id to show only that person
+    let pinData = null;
+
+    function renderPinLog() {
+      const { entries, people, wrong } = pinData;
+      $('pin-date').value = pinData.date;
+      $('pin-count').textContent = `${entries.length} use${entries.length === 1 ? '' : 's'}${wrong ? ` · ${wrong} wrong` : ''}`;
+      $('pin-people').innerHTML = people.length
+        ? people.map((p) => `
+          <button type="button" class="pin-person${pinPerson === p.staff_id ? ' on' : ''}" data-person="${p.staff_id}" aria-pressed="${pinPerson === p.staff_id}">
+            <strong>${esc(p.name)}</strong>${SCREEN_NAME[p.role] ?? ''} · ${timeOf(p.first_at)}–${timeOf(p.last_at)}<br>
+            ${[p.sign_ins && `${p.sign_ins} sign-in${p.sign_ins === 1 ? '' : 's'}`, p.sales && `${p.sales} sale${p.sales === 1 ? '' : 's'}`,
+               p.bar_orders && `${p.bar_orders} bar order${p.bar_orders === 1 ? '' : 's'}`, p.denied && `<span class="warn-text">${p.denied} on the wrong screen</span>`]
+              .filter(Boolean).join(' · ') || 'no actions'}
+          </button>`).join('')
+        : '';
+      const shown = pinPerson ? entries.filter((l) => l.staff_id === pinPerson) : entries;
+      $('pin-rows').innerHTML = shown.length
+        ? shown.map((l) => `<tr>
+            <td>${timeOf(l.at)}</td>
+            <td>${l.staff_name ? `<strong>${esc(l.staff_name)}</strong> <small class="muted">${SCREEN_NAME[l.staff_role] ?? ''}</small>` : '<span class="muted">Unknown PIN</span>'}</td>
+            <td>${SCREEN_NAME[l.screen] ?? 'Owner'}</td>
+            <td>${PIN_ACTION[l.action] ?? esc(l.action)}</td>
+            <td class="res-${esc(l.result)}">${PIN_RESULT[l.result] ?? esc(l.result)}</td>
+            <td>${esc(l.detail ?? '')}</td>
+          </tr>`).join('')
+        : `<tr><td colspan="6" class="empty">No PINs used ${pinData.date === formatDate(new Date()) ? 'yet today' : 'this day'}</td></tr>`;
+    }
+
+    async function loadPinLog() {
+      try {
+        pinData = await api(`/api/admin/pin-log${pinDate ? `?date=${pinDate}` : ''}`);
+        renderPinLog();
+      } catch {}
+    }
+    $('pin-people').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-person]');
+      if (!b) return;
+      pinPerson = pinPerson === Number(b.dataset.person) ? null : Number(b.dataset.person);
+      renderPinLog();
+    });
+    const pinGo = (date) => { pinDate = date; pinPerson = null; loadPinLog(); };
+    $('pin-prev').addEventListener('click', () => pinGo(shiftDate(pinData?.date ?? formatDate(new Date()), -1)));
+    $('pin-next').addEventListener('click', () => pinGo(shiftDate(pinData?.date ?? formatDate(new Date()), 1)));
+    $('pin-today').addEventListener('click', () => pinGo(null));
+    $('pin-date').addEventListener('change', (e) => e.target.value && pinGo(e.target.value));
+    socket.on('pin.used', () => { if (!pinDate || pinDate === formatDate(new Date())) loadPinLog(); });
 
     for (const role of ['pos', 'barista', 'kitchen', 'inventory']) {
       $(`pin-${role}`).addEventListener('change', async (e) => {
@@ -1800,7 +1908,7 @@
     });
 
     // ===== Live updates =====
-    socket.on('connect', () => { load(); loadHistory(); loadRequests(); loadPerformance(); loadSecurity(); loadInventory(); loadSetup(); });
+    socket.on('connect', () => { load(); loadHistory(); loadRequests(); loadPerformance(); loadSecurity(); loadInventory(); loadSetup(); loadPinLog(); });
     socket.on('floor.updated', () => { loadSetup(); if (!selectedDate || lastData?.isToday) load(); });
     socket.on('feedback.updated', refresh);
     // Something was undone, here or on another screen.
