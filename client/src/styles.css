@@ -325,3 +325,27 @@ button,a,.fm-table,.chip,.view-tab{-webkit-tap-highlight-color:transparent;touch
 .pin-person.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .pin-day{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .pin-shown{font-size:2rem;font-weight:800;letter-spacing:.3em;text-align:center}
+
+/* ---------- Kitchen board: every ticket in one grid ---------- */
+/* Table (tab) tickets and counter tickets share the grid, ordered by time (inline `order`), so nothing pushes
+   the counter tickets off the screen. The sync status and saved actions sit underneath. */
+.kitchen-board{padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;align-items:start}
+.kitchen-board>.dining-kitchen,.kitchen-board .tickets{display:contents}
+.kitchen-board>.dining-kitchen>p{grid-column:1/-1}
+.kitchen-board .dining-sync,.kitchen-board .dining-outbox,.kitchen-board .dining-history{grid-column:1/-1;order:999999999;margin:0}
+.kitchen-board .dining-sync{order:999999998;padding:4px 0;font-size:.9rem}
+.kitchen-board .kitchen-empty{grid-column:1/-1;order:-1}
+.kitchen-board .dining-kitchen .kitchen-empty,.kitchen-board:has(.ticket) .kitchen-empty{display:none}
+.kitchen-board .ticket{min-width:0}
+@media (max-width:600px){.kitchen-board{grid-template-columns:1fr;padding:10px}}
+
+/* ---------- Tills on tablets ---------- */
+/* Discount sits in the order panel instead of a strip under the screen. */
+.cart-discount{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.cart-discount .status{width:100%;margin:0}
+/* Portrait tablets: the section tabs get their own row so the order panel never covers them. */
+@media (max-width:1100px) and (orientation:portrait),(max-width:900px){
+  .pos-head{flex-wrap:wrap;gap:8px 10px}
+  .pos-head .views{order:3;width:100%;overflow-x:auto;justify-content:flex-start}
+  .pos-head .head-right{margin-left:auto}
+}
