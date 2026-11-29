@@ -9,3 +9,6 @@ export const roleName: Record<Role, string> = { pos: 'POS', barista: 'Barista', 
 export function localDay(date = new Date()) { return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`; }
 export function todayDate(){return localDay();}
 export function shiftDate(date:string,days:number){const d=new Date(`${date}T12:00:00`);d.setDate(d.getDate()+days);return d.toISOString().slice(0,10);}
+
+// Kitchen grid position by order time, so table and counter tickets interleave first come, first served.
+export const ticketOrder = (iso: string) => Math.floor(Date.parse(iso) / 1000) - 1_700_000_000;
