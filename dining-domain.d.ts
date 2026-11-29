@@ -1,6 +1,6 @@
 export class DiningError extends Error { status: number; constructor(message: string, status?: number); }
 export type DiningState = { tables: Record<string, any>; visits: Record<string, any>; counterOrders: Record<string, any> };
-export type DiningOperation = { id: string; deviceId: string; at: string; type: string; targetId: string; expectedVersion: number; payload: any; dependsOn?: string };
+export type DiningOperation = { id: string; deviceId: string; at: string; type: string; targetId: string; expectedVersion: number; payload: any; dependsOn?: string; staffPin?: string };
 export function emptyDining(): DiningState;
 export function clone<T>(value: T): T;
 export function text(value: unknown, label: string, max?: number, optional?: boolean): string;

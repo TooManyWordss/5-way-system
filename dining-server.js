@@ -39,7 +39,9 @@ export function initDiningSchema(db) {
   } catch (error) { db.exec('ROLLBACK'); throw error; }
 }
 
-export function registerDining({ app, db, requireRole, currentStore, broadcast, taxRate, loadOrder, logActivity, announceStock, applyRecipes, extraMetricsVisits = () => [], receiptConfig }) {
+// pinStep(req, op, pin) checks the staff PIN an action needs (null when it needs none) and throws an error
+// with code 'pin' when it's wrong; pinUsed(req, op, staff, receipt) records the use. Both are optional.
+export function registerDining({ app, db, requireRole, currentStore, broadcast, taxRate, loadOrder, logActivity, announceStock, applyRecipes, extraMetricsVisits = () => [], receiptConfig, pinStep = () => null, pinUsed = () => {} }) {
   const onlyAmbiente = (req, res, next) => currentStore() === 'ambiente' ? next() : res.status(404).json({ error: 'Table service is available at Café Ambiente' });
   const readState = () => ({ ...Object.fromEntries(['tables', 'visits'].map(kind => [kind, Object.fromEntries(db.prepare(`SELECT id, document FROM dining_${kind}`).all().map(r => [r.id, JSON.parse(r.document)]))])), counterOrders: Object.fromEntries(db.prepare("SELECT id FROM orders WHERE visit_id IS NULL AND status = 'paid' AND (kitchen_status IN ('new', 'preparing') OR created_at >= ?)").all(new Date(Date.now() - 2 * 86400000).toISOString()).map(r => [String(r.id), loadOrder(r.id)])) });
   const writeState = (state, before) => {
@@ -92,8 +94,10 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
     if (!Number.isFinite(Date.parse(op.at))) throw new DiningError('Invalid operation time');
   }
   const viewOperation = row => ({ ...row, operation: JSON.parse(row.operation), changes: JSON.parse(row.changes ?? '[]'), result: JSON.parse(row.result ?? 'null'), resolution: JSON.parse(row.resolution ?? 'null') });
-  function apply(req, op) {
-    validateEnvelope(op);
+  function apply(req, input) {
+    validateEnvelope(input);
+    // The staff PIN travels with the action but is never stored with it.
+    const { staffPin, ...op } = input;
     return transaction(() => {
       const existing = db.prepare('SELECT * FROM dining_operations WHERE id = ?').get(op.id);
       if (existing) {
@@ -101,9 +105,11 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
         return viewOperation(existing);
       }
       const before = readState();
-      let after, error;
+      let after, error, pinStaff = null;
       try {
         if (op.dependsOn && db.prepare('SELECT status FROM dining_operations WHERE id = ?').get(op.dependsOn)?.status !== 'applied') throw new DiningError('An earlier operation needs owner review', 409);
+        // A wrong PIN on an action saved offline becomes a conflict for the owner, like any other refusal.
+        try { pinStaff = pinStep(req, op, staffPin); } catch (e) { if (e.code === 'pin') throw new DiningError(e.message, 409); throw e; }
         after = applyDining(before, op, { role: req.role, menu: menu(), taxRate });
       } catch (e) {
         if (!(e instanceof DiningError)) throw e;
@@ -114,11 +120,14 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
       let result = null;
       if (after) {
         if (op.type === 'counter.kitchen') writeCounter(after.counterOrders[op.targetId]);
+        // The receipt belongs to the cashier whose PIN confirmed it.
+        const who = pinStaff ? Object.assign(Object.create(req), { staff: pinStaff }) : req;
         if (op.type === 'visit.settle') {
-          const id = receipt(req, after.visits[op.targetId], op);
+          const id = receipt(who, after.visits[op.targetId], op);
           result = { receipt: loadOrder(id) };
         }
         writeState(after, before);
+        if (pinStaff) pinUsed(req, op, pinStaff, result?.receipt ?? null, after);
       }
       db.prepare('INSERT INTO dining_operations (id, device_id, actor, actor_name, actor_staff_id, at, received_at, status, operation, changes, result, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(op.id, op.deviceId, req.role, actor(req), req.staff?.id ?? null, op.at, new Date().toISOString(), after ? 'applied' : 'conflict', JSON.stringify(op), after ? JSON.stringify(changed(before, after)) : null, JSON.stringify(result), error ?? null);
       logActivity(req, after ? `dining.${op.type}` : 'dining.conflict', `${op.type}: ${op.targetId}${error ? ` — ${error}` : ''}`);

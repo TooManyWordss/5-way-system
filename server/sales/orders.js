@@ -30,8 +30,10 @@ export function logActivity(req, action, message, orderId = null) {
 // With a station, only that till's receipts (the cashier and barista each see their own).
 export function dayReport(date = localDate(), station = null) {
   const [from, to] = dayRange(date);
-  const only = station ? ' AND station = ?' : '';
-  const range = station ? [from, to, station] : [from, to];
+  // The bar's view also lists the orders it sent to the cashier (the cashier took the money, so they're cashier receipts).
+  const onlyOf = (o = '') => (station === 'barista' ? ` AND (${o}station = 'barista' OR ${o}sent_from = 'barista')` : station ? ` AND ${o}station = ?` : '');
+  const only = onlyOf();
+  const range = station && station !== 'barista' ? [from, to, station] : [from, to];
   const summary = db
     .prepare(
       `SELECT COALESCE(SUM(status = 'paid'), 0)                                                    AS order_count,
@@ -48,7 +50,7 @@ export function dayReport(date = localDate(), station = null) {
     .prepare(
       `SELECT MAX(oi.name) AS name, SUM(oi.qty) AS qty, SUM(oi.qty * oi.unit_price_cents) AS revenue_cents
          FROM order_items oi JOIN orders o ON o.id = oi.order_id
-        WHERE o.created_at >= ? AND o.created_at < ? AND o.status = 'paid'${station ? ' AND o.station = ?' : ''}
+        WHERE o.created_at >= ? AND o.created_at < ? AND o.status = 'paid'${onlyOf('o.')}
         GROUP BY oi.menu_item_id
         ORDER BY qty DESC, revenue_cents DESC`
     )

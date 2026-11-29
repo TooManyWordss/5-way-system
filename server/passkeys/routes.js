@@ -73,7 +73,9 @@ app.get('/api/login-options', (req, res) => {
         WHERE (p.role = ? OR p.role = 'admin') AND (p.staff_id IS NULL OR s.active = 1)`
     )
     .get(role);
-  res.json({ pin: pinAllowed(role) && !!secretFor(role), passkeys: n > 0 });
+  // Staff with their own PIN can always use the PIN box, even when the shared screen PIN is off.
+  const staffPins = role !== 'admin' && !!db.prepare('SELECT 1 FROM staff WHERE role = ? AND active = 1 AND pin_hash IS NOT NULL').get(role);
+  res.json({ pin: (pinAllowed(role) && !!secretFor(role)) || staffPins, passkeys: n > 0 });
 });
 
 // Who is signed in on this device.

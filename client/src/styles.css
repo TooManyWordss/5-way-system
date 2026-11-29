@@ -285,3 +285,41 @@ button,a,.fm-table,.chip,.view-tab{-webkit-tap-highlight-color:transparent;touch
 .print-done.skipped{background:var(--surface-2);color:var(--text)}
 
 .admin-nav a{text-decoration:none}
+
+/* ---------- Staff PIN pad ---------- */
+.pin-backdrop{z-index:60}
+.pin-sheet{width:min(340px,100%);justify-items:center;text-align:center}
+.pin-sheet .hint{margin:0}
+.pin-dots{display:flex;gap:14px;margin:6px 0}
+.pin-dots i{width:16px;height:16px;border-radius:50%;border:2px solid var(--accent)}
+.pin-dots i.on{background:var(--accent)}
+.pin-sheet .pin-error{margin:0;min-height:1.3em}
+.pin-keys{display:grid;grid-template-columns:repeat(3,72px);gap:10px}
+.pin-keys button{height:64px;border-radius:50%;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-family:inherit;font-size:1.5rem;font-weight:700;cursor:pointer}
+.pin-keys button:active{background:var(--border)}
+.pin-keys .pin-cancel{font-size:.85rem;border-radius:14px;background:transparent}
+.pin-sheet.busy .pin-keys{opacity:.5;pointer-events:none}
+.pin-sheet.shake .pin-dots{animation:pin-shake .35s}
+@keyframes pin-shake{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
+@media (prefers-reduced-motion:reduce){.pin-sheet.shake .pin-dots{animation:none}}
+
+/* ---------- Bar orders: the barista sends, the cashier takes the money ---------- */
+.send-area{display:grid;gap:10px}
+.send-area label{display:grid;gap:4px;font-size:.85rem;color:var(--muted);font-weight:600}
+.bar-banner{margin:8px 0 0;padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent);font-weight:700;font-size:.9rem}
+.bar-list{display:grid;gap:10px;align-content:start;margin-bottom:14px}
+.bar-list h3{margin:6px 0 0;font-size:.95rem;color:var(--muted)}
+.bar-card{border-left:4px solid var(--accent)}
+.bar-card.closed{border-left-color:var(--border);opacity:.75}
+.pill.wait{background:color-mix(in srgb,var(--warn,#9a5800) 18%,transparent);color:var(--warn,#9a5800)}
+.pill.done{background:color-mix(in srgb,var(--ok,#3d7a3a) 18%,transparent);color:var(--ok,#3d7a3a)}
+
+/* ---------- Admin: PIN history ---------- */
+.pin-log .res-wrong,.pin-log .res-denied{color:var(--danger);font-weight:700}
+.pin-log .res-ok{color:var(--ok,#3d7a3a);font-weight:700}
+.pin-people{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 14px}
+.pin-person{border:1px solid var(--border);border-radius:12px;padding:8px 12px;background:var(--surface-2);font:inherit;font-size:.85rem;cursor:pointer;color:var(--text);text-align:left}
+.pin-person strong{display:block;font-size:.95rem}
+.pin-person.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.pin-day{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pin-shown{font-size:2rem;font-weight:800;letter-spacing:.3em;text-align:center}

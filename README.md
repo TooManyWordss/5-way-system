@@ -11,7 +11,7 @@ POS (iPad) ──POST /api/orders──▶ server ──saves to SQLite──▶
 ## What each screen does
 
 - **POS** (cashier, iPad): search the menu, cash-only checkout in pesos with quick ₱1–₱1,000 buttons and change due, works offline. **Receipts** tab: edit or void today's receipts (the cashier is told what to give back or collect). **Today** tab: today's sales, receipts, voids and items sold. Staff can propose new menu items. **Availability** (next to the menu search, on the POS and Barista screens): tap items to mark them unavailable (sold out) or available again; every till updates at once, unavailable items are greyed out and can't be rung up, and tapping one offers to make it available.
-- **Barista** (coffee bar, its own tablet): the same till as the POS, kept separate. Its receipts are numbered B-0001, B-0002… (the cashier keeps 1001, 1002…), print with the bar's own title, a large order number to call out, and their own closing lines. The barista's Receipts and Today tabs show only the bar's sales, and each till can only edit or void its own receipts. The owner sees both in the admin panel, with bar receipts tagged *barista*.
+- **Barista** (coffee bar, its own tablet): builds the order on the same menu, then taps **Send to cashier** and enters their own PIN. The order waits on the POS's **Bar orders** tab; the cashier taps **Take payment**, takes the cash and confirms with their PIN. Nothing goes to the kitchen until it's paid. The barista's Receipts tab lists what they sent today; they can cancel one still waiting, and the cashier can reject one. Paid bar orders are cashier receipts that name both the barista and the cashier.
 - **Inventory** (`/inventory`, its own screen and login): staff count items, add deliveries and take out what was used or thrown away, and can add new items with a reorder level. Items below their level are shown first, in red.
 - **Kitchen**: live tickets with a chime; edited tickets are tagged, voided ones disappear.
 - **Admin** (owner): **Inventory** section with a *To buy* list of everything below its reorder level, a live alert (and a phone/desktop notification if alerts are on) the moment an item drops below it, editable reorder levels, and recent stock changes; any day's sales, receipts (with void reasons and edit history) and activity log; daily performance for the last 30 days; approves new menu items.
@@ -55,6 +55,18 @@ Each feature has its own folder, on the screen side (`client/src/`) and the serv
 | Inventory | `/inventory` | `INVENTORY_PIN` |
 | Kitchen display | `/kitchen` | `KITCHEN_PIN` |
 | Admin panel | `/admin` | `ADMIN_PASSWORD` (also opens the other two) |
+
+## Staff PINs and the PIN history
+
+Every staff member gets a personal **4-digit PIN** when the owner adds them (**Admin → Staff & access**). It's shown once; **Change PIN** sets a new one (type one, or leave it empty to have one made up). PINs are unique and can't match a shared screen PIN.
+
+- A PIN only works for its owner's role. A kitchen PIN opens only the kitchen screen; on the POS, barista or inventory login it's refused.
+- **Cashier:** every sale, every tab order sent to the kitchen and every tab payment needs a cashier's PIN. The receipt records that cashier.
+- **Barista:** sending an order to the cashier, or cancelling one, needs a barista's PIN. Rejecting a bar order at the POS needs a cashier's PIN.
+- The PIN step for a role starts once someone in that role has a PIN, so updating the server never stops the tills. The owner can switch it off under **Staff PINs**.
+- Five wrong PINs on one device lock PIN entry there for 5 minutes.
+- **PIN history** (Admin → Staff & access) lists every PIN use for any day: who, on which screen, what they did, and wrong PINs or PINs used on the wrong screen in red. Tap a person to see only theirs.
+- Tab orders saved offline carry the PIN and are checked when they sync; a wrong one becomes a conflict for the owner to review. The PIN is never stored.
 
 ## Deploy to Railway (so the owner can check sales from anywhere)
 

@@ -19,6 +19,7 @@ import './server/menu/routes.js';
 import './server/inventory/routes.js';
 import './server/tables/routes.js';
 import './server/sales/routes.js';
+import './server/sales/bar.js';
 import './server/kitchen/routes.js';
 import './server/admin/routes.js';
 import './server/cloud/routes.js';
@@ -33,6 +34,8 @@ app.get('*', (req, res, next) => {
 });
 
 app.use((err, req, res, next) => {
+  // Expected refusals (a wrong staff PIN…) answer with their own status; code 'pin' keeps the till's PIN pad open.
+  if (err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
   console.error(err);
   res.status(500).json({ error: 'Server error' });
 });

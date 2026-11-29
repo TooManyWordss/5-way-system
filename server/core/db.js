@@ -253,6 +253,8 @@ db.exec(`
     created_at TEXT    NOT NULL
   );
 `);
+// A floor plan made by an older build has no created_at; new tables are inserted with one.
+addMissingColumns('floor_tables', { created_at: "TEXT NOT NULL DEFAULT ''" });
 addMissingColumns('orders', {
   table_id: 'INTEGER',      // NULL = takeout / counter
   table_name: 'TEXT',       // copied at the time of sale, like item names

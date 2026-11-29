@@ -5,6 +5,8 @@ import { matchesSecret, secretFor } from './secrets.js';
 import { can, isRole, loginFailures, readSession, requireRole, SELLERS, sessionCookie, startSession } from './sessions.js';
 import { pinAllowed } from '../core/settings.js';
 import { app } from '../core/http.js';
+import { isPin, logPin, screenName, staffByPin } from '../staff/pins.js';
+import { logActivity } from '../sales/orders.js';
 
 // On the café tablet, requests that arrive through the internet link (cloudflared marks them with
 // cf-connecting-ip) may only use the owner's login. Staff screens stay on the café Wi-Fi, so their
@@ -46,8 +48,6 @@ for (const [role, page] of Object.entries(PAGE)) {
 app.post('/api/login', (req, res) => {
   const { role, secret } = req.body ?? {};
   if (!isRole(role)) return res.status(400).json({ error: 'Unknown screen' });
-  if (!pinAllowed(role)) return res.status(403).json({ error: 'PIN sign-in is turned off. Use Face ID or fingerprint.' });
-  if (!secretFor(role)) return res.status(403).json({ error: 'No PIN is set for this screen. Use Face ID or fingerprint, or ask the owner.' });
 
   const key = `${req.store}|${req.ip}|${role}`;
   const failure = loginFailures.get(key);
@@ -55,11 +55,35 @@ app.post('/api/login', (req, res) => {
     const minutes = Math.ceil((failure.lockedUntil - Date.now()) / 60_000);
     return res.status(429).json({ error: `Too many wrong attempts. Try again in ${minutes} min.` });
   }
-
-  if (!matchesSecret(role, secret)) {
+  const fail = (status, error) => {
     const count = (failure?.count ?? 0) + 1;
     loginFailures.set(key, count >= 5 ? { count: 0, lockedUntil: Date.now() + 5 * 60_000 } : { count });
-    return res.status(401).json({ error: role === 'admin' ? 'Wrong password' : 'Wrong PIN' });
+    return res.status(status).json({ error });
+  };
+
+  // A staff member's own 4-digit PIN opens their own screen and nothing else.
+  const staff = role !== 'admin' ? staffByPin(secret) : null;
+  if (staff) {
+    if (staff.role !== role) {
+      logPin(role, staff, 'sign-in', 'denied', null, `Tried to open the ${screenName(role)}`);
+      return fail(403, `That PIN is for the ${screenName(staff.role)}. It can't open the ${screenName(role)}.`);
+    }
+    loginFailures.delete(key);
+    logPin(role, staff, 'sign-in', 'ok');
+    logActivity({ role, staff }, 'signed.in', `${staff.name} signed in with their PIN`);
+    startSession(req, res, role, staff.id);
+    return res.json({ role, home: storePath(req, `/${role}`), name: staff.name });
+  }
+
+  const shared = pinAllowed(role) && secretFor(role);
+  if (!shared && !isPin(secret)) {
+    return res.status(403).json({ error: secretFor(role)
+      ? 'The shared PIN is turned off. Use your own 4-digit PIN, Face ID or fingerprint.'
+      : 'No PIN is set for this screen. Use your own 4-digit PIN, Face ID or fingerprint, or ask the owner.' });
+  }
+  if (!shared || !matchesSecret(role, secret)) {
+    if (role !== 'admin' && isPin(secret)) logPin(role, null, 'sign-in', 'wrong');
+    return fail(401, role === 'admin' ? 'Wrong password' : 'Wrong PIN');
   }
 
   loginFailures.delete(key);

@@ -163,9 +163,14 @@ test('table lifecycle, offline conflicts, readiness, refunds, and business undo'
       assert.equal((await request(`/api/dining/business-undo/${consumed.data.undoId}`, inventory, {})).status, 409);
       assert.equal((await request(`/api/dining/business-undo/${received.data.undoId}`, inventory, {})).status, 200);
       assert.equal((await request('/api/inventory', inventory)).data[0].quantity, 10);
-      const b = await request('/api/orders', barista, { clientId: id(), station: 'barista', items: [{ menuItemId: current.id, qty: 1 }], cashTenderedCents: current.price_cents * 2 });
-      assert.match(b.data.receipt_label, /^B-/);
-      assert.equal((await request(`/api/dining/business-undo/${b.data.undoId}`, barista, {})).status, 200);
+      // The barista no longer takes money: the order goes to the cashier, whose sale can be undone as usual.
+      const direct = await request('/api/orders', barista, { clientId: id(), station: 'barista', items: [{ menuItemId: current.id, qty: 1 }], cashTenderedCents: current.price_cents * 2 });
+      assert.equal(direct.status, 400);
+      const sent = await request('/api/bar-orders', barista, { clientId: id(), items: [{ menuItemId: current.id, qty: 1 }] });
+      assert.equal(sent.status, 201);
+      const b = await request('/api/orders', pos, { clientId: id(), barOrderId: sent.data.id, items: [{ menuItemId: current.id, qty: 1 }], cashTenderedCents: current.price_cents * 2 });
+      assert.equal(b.data.sent_from, 'barista');
+      assert.equal((await request(`/api/dining/business-undo/${b.data.undoId}`, pos, {})).status, 200);
     });
     await t.test('counter discounts, stable receipt lines, discount-only edits, and chained undo', async () => {
       const current = (await snapshot()).menu.find(m => m.id === item.id);
