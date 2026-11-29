@@ -105,13 +105,13 @@ test('sales take recipe stock out, edits and voids adjust it, and the kitchen ma
 
     // Tables: the sketch's layout is there, a party is seated, adds a second order, then bills out.
     const tables = (await call('/api/tables', pos)).body;
-    assert.equal(tables.length, 19);
-    const t5 = tables.find((t) => t.name === 'Table 5');
+    assert.equal(tables.length, 24);
+    const t5 = tables.find((t) => t.name === 'C-1');
     const seatedAt = new Date(Date.now() - 10 * 60000).toISOString();
     const dineIn = await call('/api/orders', pos, 'POST', { clientId: 'table-1', items: [{ menuItemId: other.id, qty: 1 }],
       table: { tableId: t5.id, guests: 3, customerTag: 'vip', seatedAt } });
     assert.equal(dineIn.status, 201);
-    assert.equal(dineIn.body.table_name, 'Table 5');
+    assert.equal(dineIn.body.table_name, 'C-1');
     assert.equal(dineIn.body.seated_at, seatedAt);
     const more = await call('/api/orders', pos, 'POST', { clientId: 'table-2', items: [{ menuItemId: other.id, qty: 1 }],
       table: { tableId: t5.id, guests: 3, seatedAt: new Date().toISOString() } });
