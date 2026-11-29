@@ -245,8 +245,8 @@ test('default tablet flow selects the floor-map table, confirms payment, and ret
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(server.base+'/pos');
     await page.getByRole('heading',{name:'Where are the customers sitting?',exact:true}).waitFor();
-    await page.getByRole('button',{name:/^Table 1, .*free$/}).click();
-    await page.getByRole('button',{name:'Yes, Table 1',exact:true}).click();
+    await page.getByRole('button',{name:/^L-1, .*free$/}).click();
+    await page.getByRole('button',{name:'Yes, L-1',exact:true}).click();
     await page.locator('.menu-item').first().click();
     await page.getByRole('button',{name:'Next: Payment',exact:false}).click();
     await page.getByRole('button',{name:'Yes, lock it in',exact:true}).click();
@@ -255,7 +255,7 @@ test('default tablet flow selects the floor-map table, confirms payment, and ret
     await page.getByRole('button',{name:'No',exact:true}).click();
     await page.getByRole('heading',{name:'Where are the customers sitting?',exact:true}).waitFor();
     const report=await (await context.request.get(server.base+'/api/pos/today')).json();
-    assert.equal(report.orders.length,1);assert.equal(report.orders[0].table_name,'Table 1');
+    assert.equal(report.orders.length,1);assert.equal(report.orders[0].table_name,'L-1');
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); await server.close(); }
 });

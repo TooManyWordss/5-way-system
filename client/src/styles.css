@@ -72,6 +72,8 @@ html[data-store="rairock"] .pos-main:before{background:url('/rairock/brand/backg
 .fm-decor rect,.fm-decor path{fill:none;stroke:var(--border);stroke-width:3}
 .fm-decor .fm-cashier{fill:var(--surface-2);stroke:var(--muted)}
 .fm-decor .fm-entrance{stroke:var(--accent);stroke-width:6;stroke-linecap:round}
+.fm-decor .fm-wall{stroke:var(--muted);stroke-width:6;stroke-linecap:round}
+.fm-decor .fm-counter{fill:var(--surface-2);stroke:var(--muted)}
 .fm-decor text{fill:var(--muted);font:700 20px var(--body);text-anchor:middle}
 .fm-table{cursor:pointer;outline:none}
 .fm-table.movable{cursor:grab}
