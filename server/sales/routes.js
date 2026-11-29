@@ -8,6 +8,11 @@ import { dayReport, loadOrder, logActivity, saleTime } from './orders.js';
 import { app, notifyOwnerOverview, storeBroadcast } from '../core/http.js';
 import { applyRecipes } from '../inventory/routes.js';
 import { announceTables, openTableOrders } from '../tables/routes.js';
+import { logPin, pinFor } from '../staff/pins.js';
+
+const refused = (status, message) => Object.assign(new Error(message), { status });
+// Tells the tills a bar order was sent, paid or cancelled.
+export const announceBar = () => storeBroadcast(['pos', 'barista', 'admin']).emit('bar.updated');
 
 // ---------- Sales ----------
 
@@ -30,6 +35,13 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   // A retry of an order we already saved: return it instead of charging twice.
   const existing = db.prepare('SELECT id FROM orders WHERE client_id = ?').get(clientId);
   if (existing) return res.json(loadOrder(existing.id));
+
+  // The barista doesn't take money: the bar sends its orders to the cashier (POST /api/bar-orders).
+  if (station === 'barista') return res.status(400).json({ error: 'The bar sends its orders to the cashier, who takes the payment.' });
+  // The cashier confirming an order the bar sent.
+  const bar = req.body?.barOrderId ? db.prepare('SELECT * FROM bar_orders WHERE id = ?').get(Number(req.body.barOrderId)) : null;
+  if (req.body?.barOrderId && !bar) return res.status(404).json({ error: 'That bar order was not found' });
+  if (bar && bar.status !== 'waiting') return res.status(409).json({ error: `That bar order was already ${bar.status === 'confirmed' ? 'paid' : 'cancelled'}` });
 
   // Prices come from the database, never from the client.
   const lines = [];
@@ -60,6 +72,9 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
     tendered = cashTenderedCents;
   }
   const kitchenStatus = lines.some((l) => l.menuItem.sends_to_kitchen) ? 'new' : 'none';
+  // A cashier's own PIN confirms the sale, and the receipt is theirs.
+  const cashier = pinFor(req, req.body?.pin, 'pos', 'sale', bar ? `Bar order from ${bar.staff_name ?? 'the bar'}` : null);
+  const seller = cashier ?? req.staff;
 
   // Dine-in: which table, how many, and when they sat down. No table = takeout / counter.
   let table = null, guests = null, customerTag = null, seatedAt = null;
@@ -93,7 +108,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
            VALUES (?, ?, ?, ?, 'cash', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(clientId, station, next, rungUpAt, subtotal, tax, total, kitchenStatus, tendered,
-          tendered === null ? null : tendered - total, req.staff?.id ?? null, req.staff?.name ?? null,
+          tendered === null ? null : tendered - total, seller?.id ?? null, seller?.name ?? null,
           table?.id ?? null, table?.name ?? null, guests, customerTag, seatedAt, bill.discount_cents, JSON.stringify(discount))
         .lastInsertRowid
     );
@@ -103,6 +118,13 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
     );
     for (const { menuItem, qty } of lines) {
       insertItem.run(orderId, menuItem.id, menuItem.name, menuItem.price_cents, qty, menuItem.sends_to_kitchen);
+    }
+    if (bar) {
+      const taken = db.prepare("UPDATE bar_orders SET status = 'confirmed', order_id = ?, closed_at = ?, closed_by = ? WHERE id = ? AND status = 'waiting'")
+        .run(orderId, new Date().toISOString(), seller?.name ?? 'Cashier', bar.id);
+      if (!taken.changes) throw refused(409, 'That bar order was just paid or cancelled on another till');
+      db.prepare("UPDATE orders SET sent_from = 'barista', sent_by_id = ?, sent_by_name = ?, bar_order_id = ? WHERE id = ?")
+        .run(bar.staff_id, bar.staff_name, bar.id, orderId);
     }
     const sold = new Map();
     for (const { menuItem, qty } of lines) sold.set(menuItem.id, (sold.get(menuItem.id) ?? 0) + qty);
@@ -115,6 +137,13 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   announceStockChanges();
 
   const order = loadOrder(orderId);
+  if (cashier) logPin(req.role, cashier, 'sale', 'ok', order.id,
+    `Receipt #${order.receipt_label} · ${money(order.total_cents)}${bar ? ` · bar order from ${bar.staff_name ?? 'the bar'}` : ''}`);
+  if (bar) {
+    logActivity({ role: req.role, staff: seller }, 'bar.confirmed',
+      `Took payment for the bar order from ${bar.staff_name ?? 'the bar'} as receipt #${order.receipt_label} (${money(order.total_cents)})`, order.id);
+    announceBar();
+  }
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.created', order);
   if (order.table_id) announceTables();
   notifyOwnerOverview();

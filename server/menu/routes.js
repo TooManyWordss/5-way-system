@@ -5,6 +5,7 @@ import { money } from '../core/dates.js';
 import { db } from '../core/db.js';
 import { logActivity } from '../sales/orders.js';
 import { app, storeBroadcast } from '../core/http.js';
+import { pinsActive } from '../staff/pins.js';
 
 // ---------- Menu ----------
 
@@ -24,7 +25,8 @@ app.get('/api/menu', (req, res) => {
     .prepare("SELECT id, name, category, price_cents FROM menu_items WHERE status = 'pending' ORDER BY id")
     .all();
   const withDetails = item => ({ ...item, ...(req.store === 'ambiente' ? catalogDetails.get(`${item.category}|${item.name}`) : undefined) });
-  res.json({ taxRate: TAX_RATE, receipt: receiptForStore(stationOf(req, req.query.station)), items: items.map(withDetails), pending: pending.map(withDetails) });
+  res.json({ taxRate: TAX_RATE, receipt: receiptForStore(stationOf(req, req.query.station)), items: items.map(withDetails), pending: pending.map(withDetails),
+    orderPins: pinsActive(stationOf(req, req.query.station) === 'barista' ? 'barista' : 'pos') }); // the till asks for a staff PIN before a sale or order
 });
 
 // Checks a proposed or edited menu item. Returns an error message, or null if it's fine.

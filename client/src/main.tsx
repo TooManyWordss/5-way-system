@@ -11,6 +11,7 @@ import { Pos } from './pos/Pos';
 import { roleName } from './shared/format';
 import { screenPath, STORE, STORE_NAME, storeUrl } from './shared/store';
 import type { Role } from './shared/types';
+import { PinPadHost } from './shared/pin';
 import './styles.css';
 
 function App(){
@@ -41,4 +42,4 @@ function App(){
   if(path==='/admin')return <Admin/>;
   return <Launcher/>;
 }
-createRoot(document.getElementById('root')!).render(<React.StrictMode><AppErrorBoundary><App/>{STORE==='ambiente'&&<BusinessUndo/>}</AppErrorBoundary></React.StrictMode>);
+createRoot(document.getElementById('root')!).render(<React.StrictMode><AppErrorBoundary><App/><PinPadHost/>{STORE==='ambiente'&&<BusinessUndo/>}</AppErrorBoundary></React.StrictMode>);

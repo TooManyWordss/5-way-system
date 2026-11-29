@@ -3,6 +3,8 @@ import { applyDining, linesOf, ticketState, totals } from '../../dining-domain.j
 import { diningRequest, enqueue, projected, readCache, synchronize, uid, updateCache, type Cache, type Snapshot } from './dining-store';
 import './dining.css';
 import DiscountEditor from './discount-editor';
+import { api } from './shared/api';
+import { askPin } from './shared/pin';
 
 const money = (n = 0) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(n / 100);
 const when = (s?: string) => s ? new Date(s).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
@@ -10,7 +12,19 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', 
 const minutes = (a?: string, b = new Date().toISOString()) => a ? Math.max(0, Math.floor((Date.parse(b) - Date.parse(a)) / 60000)) : 0;
 const labels: Record<string, string> = { arrived_at: 'Arrival', first_order_at: 'First order', eating_started_at: 'Start eating', eating_finished_at: 'Finish eating', bill_requested_at: 'Request bill', settled_at: 'Payment', released_at: 'Table released' };
 
-function useDining(role: string) {
+// A cashier's PIN sends a tab order to the kitchen and confirms its payment. When online it's checked right
+// away; offline, it's saved with the action and checked when it's sent (a wrong one becomes a conflict).
+async function cashierPin(required: boolean, action: 'tab-order' | 'tab-pay', hint: string, step: (pin?: string) => Promise<void>) {
+  if (!required) return step();
+  await askPin({ title: 'Cashier PIN', hint, onPin: async (pin) => {
+    try { await api('/api/staff-pin/check', { method: 'POST', body: { action, pin } }); }
+    catch (e) { if ((e as { status?: number }).status) throw e; } // no connection: checked when it syncs
+    await step(pin);
+    return true;
+  } });
+}
+
+function useDining(role: string, pinRequired = false) {
   const [cache, setCache] = useState<Cache | null>(null), [online, setOnline] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const sync = useCallback(async () => {
     try { await synchronize(role); setOnline(true); }
@@ -29,7 +43,7 @@ function useDining(role: string) {
     try { await fn(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const act = (type: string, id: string, payload: any, expectedVersion?: number) => run(async () => { await enqueue(role, type, id, payload, expectedVersion); void sync(); });
-  return { role, cache, state: cache ? projected(cache, role) : null, online, error, busy, act, run, sync, setError };
+  return { role, cache, state: cache ? projected(cache, role) : null, online, error, busy, act, run, sync, setError, pinRequired: pinRequired && role === 'pos' };
 }
 type Service = ReturnType<typeof useDining>;
 function SyncNotice({ service }: { service: Service }) {
@@ -54,8 +68,8 @@ function useDraft<T>(key: string, initial: T, cache: Cache) {
   return { value, save, error, undo: () => { const previous = history.current.pop(); if (previous !== undefined) save(previous, false); }, canUndo: history.current.length > 0 };
 }
 
-export function DiningPos({ role }: { role: string }) {
-  const service = useDining(role), [selected, setSelected] = useState<string | null>(null), [seat, setSeat] = useState<string | null>(null);
+export function DiningPos({ role, pinRequired = false }: { role: string; pinRequired?: boolean }) {
+  const service = useDining(role, pinRequired), [selected, setSelected] = useState<string | null>(null), [seat, setSeat] = useState<string | null>(null);
   const [, tick] = useState(0);
   useEffect(() => { const id = setInterval(() => tick(n => n + 1), 30000); return () => clearInterval(id); }, []);
   if (!service.state || !service.cache) return <div className="dining-workspace">Opening tables… {service.error}</div>;
@@ -93,7 +107,7 @@ function Visit({ visit: v, service }: { visit: any; service: Service }) {
       {open && <OrderDraft key={v.id} visit={v} service={service}/>}
     </div><aside className="panel dining-bill"><h2>Bill</h2><dl className="totals"><dt>Subtotal</dt><dd>{money(bill.subtotal_cents)}</dd><dt>Discount {v.discount?.label}</dt><dd>−{money(bill.discount_cents)}</dd><dt>Tax</dt><dd>{money(bill.tax_cents)}</dd><dt className="grand">Total</dt><dd className="grand">{money(bill.total_cents)}</dd></dl>{v.discount && <p>{v.discount.reason}</p>}
       {open && <><button className="btn" onClick={() => setShowDiscount(!showDiscount)}>Discount</button>{showDiscount && <DiscountForm visit={v} service={service} done={() => setShowDiscount(false)}/>}
-        <label>Cash received<input type="number" min="0" step="0.01" value={cash} onChange={e => setCash(e.target.value)}/></label><button className="btn small" onClick={() => setCash((bill.total_cents / 100).toFixed(2))}>Exact</button><p>Change: {money(Math.max(0, Math.round(Number(cash) * 100) - bill.total_cents))}</p><button className="btn primary big" disabled={service.busy || !v.bill_requested_at || !linesOf(v).some(l => l.qty) || Math.round(Number(cash) * 100) < bill.total_cents} onClick={() => void service.act('visit.settle', v.id, { cash_cents: Math.round(Number(cash) * 100), total_cents: bill.total_cents })}>Settle cash bill</button>
+        <label>Cash received<input type="number" min="0" step="0.01" value={cash} onChange={e => setCash(e.target.value)}/></label><button className="btn small" onClick={() => setCash((bill.total_cents / 100).toFixed(2))}>Exact</button><p>Change: {money(Math.max(0, Math.round(Number(cash) * 100) - bill.total_cents))}</p><button className="btn primary big" disabled={service.busy || !v.bill_requested_at || !linesOf(v).some(l => l.qty) || Math.round(Number(cash) * 100) < bill.total_cents} onClick={() => void service.run(() => cashierPin(service.pinRequired, 'tab-pay', `${v.table_name} · ${money(bill.total_cents)}`, async (pin) => { await enqueue(service.role, 'visit.settle', v.id, { cash_cents: Math.round(Number(cash) * 100), total_cents: bill.total_cents }, undefined, pin); void service.sync(); }))}>Settle cash bill</button>
         <details><summary>Cancel visit</summary><label>Cancellation reason<input maxLength={200} value={cancelReason} onChange={e => setCancelReason(e.target.value)}/></label><button className="btn danger" disabled={!cancelReason.trim() || service.busy} onClick={() => void service.act('visit.cancel', v.id, { reason: cancelReason })}>Cancel visit</button></details></>}
       {v.settled_at && <><p>{v.receipt_no ? `Receipt #${v.receipt_no}` : 'PROVISIONAL · awaiting synchronization'}</p><p>Cash {money(v.cash_cents)} · Change {money(v.change_cents)}</p><button className="btn" onClick={() => window.print()}>Print bill / receipt</button></>}
       {!open && !v.released_at && <button className="btn primary" disabled={service.busy} onClick={() => void service.act('visit.release', v.id, {})}>Release table</button>}
@@ -111,7 +125,7 @@ function OrderDraft({ visit, service }: { visit: any; service: Service }) {
   const menu = service.state!.menu.filter(m => `${m.name} ${m.category}`.toLowerCase().includes(query.toLowerCase()));
   return <section className="panel"><h2>Add an order</h2><input className="search" aria-label="Search table menu" placeholder="Find a menu item" value={query} onChange={e => setQuery(e.target.value)}/><div className="dining-menu">{menu.map(m => <button key={m.id} className="btn" disabled={!m.available} onClick={() => draft.save([...draft.value, { id: uid(), menu_item_id: m.id, name: m.name, unit_price_cents: m.price_cents, sends_to_kitchen: m.sends_to_kitchen, qty: 1, note: '' }])}>{m.name}<small>{m.category} · {money(m.price_cents)}{!m.available ? ' · Unavailable' : ''}</small></button>)}</div>
     {draft.value.map((l, i) => <div className="dining-draft-line" key={l.id}><b>{l.name}</b><label>Quantity<input type="number" min="1" max="99" value={l.qty} onChange={e => draft.save(draft.value.map((x, n) => n === i ? { ...x, qty: Number(e.target.value) } : x))}/></label><label>Preparation note<input maxLength={300} value={l.note} onChange={e => draft.save(draft.value.map((x, n) => n === i ? { ...x, note: e.target.value } : x))}/></label><button className="btn small" onClick={() => draft.save(draft.value.filter((_, n) => n !== i))}>Remove</button></div>)}
-    <div className="dining-actions"><button className="btn" disabled={!draft.canUndo} onClick={draft.undo}>Undo draft</button><button className="btn" onClick={() => draft.save([])}>Clear draft</button><button className="btn primary" disabled={!draft.value.length || service.busy} onClick={() => void service.run(async () => { await enqueue(serviceRole(service), 'visit.submit', visit.id, { submissionId: uid(), lines: draft.value }); draft.save([]); void service.sync(); })}>Send order to kitchen</button></div>{draft.error && <p role="alert">{draft.error}</p>}
+    <div className="dining-actions"><button className="btn" disabled={!draft.canUndo} onClick={draft.undo}>Undo draft</button><button className="btn" onClick={() => draft.save([])}>Clear draft</button><button className="btn primary" disabled={!draft.value.length || service.busy} onClick={() => void service.run(() => cashierPin(service.pinRequired, 'tab-order', `Send ${draft.value.length} item(s) for ${visit.table_name} to the kitchen`, async (pin) => { await enqueue(serviceRole(service), 'visit.submit', visit.id, { submissionId: uid(), lines: draft.value }, undefined, pin); draft.save([]); void service.sync(); }))}>Send order to kitchen</button></div>{draft.error && <p role="alert">{draft.error}</p>}
   </section>;
 }
 // The authenticated role is attached by the host, rather than inferred from a cached record.
