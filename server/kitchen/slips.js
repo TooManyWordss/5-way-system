@@ -1,4 +1,4 @@
-import { answeringScreens, handToTill, io } from '../core/http.js';
+import { answeringScreens, askScreens, handToTill, io } from '../core/http.js';
 import { currentStore } from '../core/config.js';
 
 // A waiter's order, once it's saved: the drinks print at the till (there's no barista screen; drink slips go
@@ -11,6 +11,26 @@ export async function printWaiterSlips(order, store = currentStore()) {
     prep, label: order.receipt_label ?? String(order.receipt_no), table_name: order.table_name ?? null, guests: order.guests ?? null,
     created_at: order.created_at, items: lines(prep).map((i) => ({ qty: i.qty, name: i.name, note: i.note || null })),
   }));
-  if (!slips.length || await handToTill({ slips }, store)) return;
+  // The till also prints the cashier's copy of the whole order (food and drinks with their totals).
+  const copy = { ...order, label: order.receipt_label ?? String(order.receipt_no) };
+  if (await handToTill({ slips, copy }, store)) return;
+  if (!slips.length) return;
   io.to(`${store}:barista`).emit('slips.unprinted', { label: slips[0].label, table_name: order.table_name, preps: slips.map((s) => s.prep) });
+}
+
+// Something was taken off an order (an edit, or a void): the station that makes it gets an ORDER CANCELLED slip
+// naming the table and each item removed. Food goes to the kitchen tablet's printer (or the till prints it if the
+// kitchen can't); drinks print at the till, on its barista printer. `removed` is [{ name, qty, station }].
+export async function printCancelled(order, removed, store = currentStore()) {
+  for (const prep of ['kitchen', 'barista']) {
+    const items = removed.filter((i) => (i.station ?? 'kitchen') === prep && i.qty > 0).map((i) => ({ qty: i.qty, name: i.name, note: null }));
+    if (!items.length) continue;
+    const slip = {
+      prep, banner: 'ORDER CANCELLED', label: order.receipt_label ?? String(order.receipt_no), table_name: order.table_name ?? null,
+      guests: order.guests ?? null, created_at: new Date().toISOString(), items,
+    };
+    if (prep === 'kitchen' && await askScreens('kitchen', 'slip.print', slip, store)) continue;
+    if (await handToTill({ slips: [slip] }, store)) continue;
+    io.to(`${store}:pos`).to(`${store}:barista`).emit('slips.unprinted', { label: slip.label, table_name: slip.table_name, preps: [prep] });
+  }
 }

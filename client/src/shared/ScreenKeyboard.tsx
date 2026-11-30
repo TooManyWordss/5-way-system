@@ -11,8 +11,9 @@ const prefKey = () => storageKey('keyboard');
 const touch = () => matchMedia('(pointer: coarse)').matches;
 const preference = (): 'screen' | 'system' => { if (touch()) return 'screen'; try { const v = localStorage.getItem(prefKey()); if (v === 'screen' || v === 'system') return v; } catch { /* default below */ } return 'system'; };
 
+// A box we made read-only (data-kb-ro) still counts: read-only is how the tablet's keyboard is kept away.
 const typeable = (el: Element | null): el is HTMLInputElement | HTMLTextAreaElement =>
-  (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_TYPES.has(el.type))) && !el.readOnly && !el.disabled && !el.closest('[data-no-keyboard]');
+  (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_TYPES.has(el.type))) && (!el.readOnly || el.dataset.kbRo === '1') && !el.disabled && !el.closest('[data-no-keyboard]');
 // The box's own keyboard hint, kept before it's switched off so the tablet's keyboard stays away.
 const modeOf = (el: HTMLInputElement | HTMLTextAreaElement) => el.dataset.kbMode ?? el.getAttribute('inputmode') ?? '';
 const layoutFor = (el: HTMLInputElement | HTMLTextAreaElement): Layout => {
@@ -20,8 +21,18 @@ const layoutFor = (el: HTMLInputElement | HTMLTextAreaElement): Layout => {
   if (mode === 'decimal' || (type === 'number' && (el as HTMLInputElement).step !== '1' && (el as HTMLInputElement).step !== '')) return 'decimal';
   return mode === 'numeric' || mode === 'tel' || type === 'tel' || type === 'number' ? 'numbers' : 'letters';
 };
-function quiet(el: HTMLInputElement | HTMLTextAreaElement) { if (el.dataset.kbMode === undefined) el.dataset.kbMode = el.getAttribute('inputmode') ?? ''; el.setAttribute('inputmode', 'none'); }
-function restore(el: HTMLInputElement | HTMLTextAreaElement) { if (el.dataset.kbMode === undefined) return; if (el.dataset.kbMode) el.setAttribute('inputmode', el.dataset.kbMode); else el.removeAttribute('inputmode'); delete el.dataset.kbMode; }
+// Tablets open their own keyboard for any box that can be typed in. inputmode="none" alone isn't enough: some
+// browsers ignore it, especially on number boxes. A read-only box never opens it, and the café keyboard still
+// types into it (it sets the value directly), so every box is made read-only while the café keyboard is in use.
+function quiet(el: HTMLInputElement | HTMLTextAreaElement) {
+  if (el.dataset.kbMode === undefined) el.dataset.kbMode = el.getAttribute('inputmode') ?? '';
+  if (el.getAttribute('inputmode') !== 'none') el.setAttribute('inputmode', 'none'); // only on change: the watcher below sees attribute changes
+  if (!el.readOnly) { el.readOnly = true; el.dataset.kbRo = '1'; }
+}
+function restore(el: HTMLInputElement | HTMLTextAreaElement) {
+  if (el.dataset.kbRo === '1') { el.readOnly = false; delete el.dataset.kbRo; }
+  if (el.dataset.kbMode === undefined) return; if (el.dataset.kbMode) el.setAttribute('inputmode', el.dataset.kbMode); else el.removeAttribute('inputmode'); delete el.dataset.kbMode;
+}
 // No browser extras on any box: no saved-entry suggestions or autofill, spell-check underlines or autocorrect.
 function plain(el: HTMLInputElement | HTMLTextAreaElement) { if (el.getAttribute('autocomplete') !== 'off') el.setAttribute('autocomplete', 'off'); el.setAttribute('autocorrect', 'off'); el.spellcheck = false; }
 const everyBox = () => [...document.querySelectorAll('input, textarea')].filter(typeable) as (HTMLInputElement | HTMLTextAreaElement)[];
@@ -50,16 +61,21 @@ export function ScreenKeyboard() {
     if (pref !== 'screen') everyBox().forEach(restore);
     const mark = () => everyBox().forEach((el) => { plain(el); if (pref === 'screen') quiet(el); });
     mark();
-    let queued = 0;
-    const watch = new MutationObserver(() => { if (!queued) queued = requestAnimationFrame(() => { queued = 0; mark(); }); });
-    watch.observe(document.body, { childList: true, subtree: true });
-    return () => { watch.disconnect(); cancelAnimationFrame(queued); };
+    // Marked as soon as a box appears (not a frame later), so a box that opens focused never brings up the tablet's keyboard.
+    const watch = new MutationObserver(mark);
+    watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['inputmode', 'readonly', 'type'] });
+    // And the moment a finger touches one, before it takes the focus.
+    const touchDown = (e: Event) => { const el = (e.target as Element)?.closest?.('input, textarea'); if (pref === 'screen' && el && typeable(el)) quiet(el); };
+    document.addEventListener('pointerdown', touchDown, true);
+    return () => { watch.disconnect(); document.removeEventListener('pointerdown', touchDown, true); };
   }, [pref]);
 
   useEffect(() => {
     const focus = (e: FocusEvent) => {
       const el = e.target as Element;
       if (!typeable(el)) return;
+      // A box focused before it was marked (it opened focused) is marked and focused again, so the tablet's keyboard closes.
+      if (pref === 'screen' && el.dataset.kbRo !== '1' && !el.readOnly) { quiet(el); el.blur(); window.setTimeout(() => el.focus({ preventScroll: true }), 0); return; }
       if (pref === 'screen') quiet(el);
       setTarget(el); setLayout(layoutFor(el)); setShift(false);
       if (el instanceof HTMLInputElement && el.type === 'number') numberText.current.set(el, el.value);

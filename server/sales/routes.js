@@ -9,7 +9,8 @@ import { app, notifyOwnerOverview, storeBroadcast } from '../core/http.js';
 import { applyRecipes } from '../inventory/routes.js';
 import { announceTables, openTableOrders } from '../tables/routes.js';
 import { byWeight, weighedLine } from '../../weighed.js';
-import { printWaiterSlips } from '../kitchen/slips.js';
+import { printCancelled, printWaiterSlips } from '../kitchen/slips.js';
+import { pieceForSale, returnPieces, sellPieces } from '../inventory/piece-store.js';
 
 // ---------- Sales ----------
 
@@ -28,7 +29,8 @@ function sellAs(menuItem, grams) {
   return line.error ?? line;
 }
 // Lines of a receipt are told apart by item and, for weighed steaks, weight: a 55 g and an 85 g Wagyu are two lines.
-const lineKey = (menuItemId, grams) => `${menuItemId}:${grams ?? ''}`;
+// A steak piece from stock is its own line too, even beside another piece of the same weight.
+const lineKey = (menuItemId, grams, pieceId = null) => `${menuItemId}:${grams ?? ''}:${pieceId ?? ''}`;
 
 // POS or barista bar -> server: ring up a cash sale.
 app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
@@ -55,7 +57,8 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   // Prices come from the database, never from the client.
   const lines = [];
   const rungUpAt = saleTime(createdAt);
-  for (const { menuItemId, qty, note: rawNote, grams } of items) {
+  const picked = new Set();
+  for (const { menuItemId, qty, note: rawNote, grams: typedGrams, pieceId } of items) {
     const menuItem = findSellable.get(Number(menuItemId));
     if (!menuItem) return res.status(400).json({ error: `Item ${menuItemId} is not on the menu` });
     // A sale saved offline before the item ran out still goes through.
@@ -67,9 +70,15 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
     }
     const note = cleanNote(rawNote);
     if (note === null) return res.status(400).json({ error: `The note on ${menuItem.name} is too long (${NOTE_MAX} characters at most)` });
+    // A steak stocked piece by piece is sold as one piece: its weight (and so its price) is the piece's.
+    let piece;
+    try { piece = byWeight(menuItem) ? pieceForSale(menuItem, pieceId) : null; } catch (e) { return res.status(409).json({ error: e.message }); }
+    if (piece && (qty !== 1 || picked.has(piece.id))) return res.status(400).json({ error: `Each ${menuItem.name} piece is sold once, one per line` });
+    if (piece) picked.add(piece.id);
+    const grams = piece ? piece.grams : typedGrams;
     const sold = sellAs(menuItem, grams);
     if (typeof sold === 'string') return res.status(400).json({ error: sold });
-    lines.push({ menuItem, qty, note, station: prepStation(menuItem), ...sold });
+    lines.push({ menuItem, qty, note, station: prepStation(menuItem), ...sold, piece_id: piece?.id ?? null });
   }
 
   let bill;
@@ -126,15 +135,16 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
         .lastInsertRowid
     );
     const insertItem = db.prepare(
-      `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, note, grams, station)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, note, grams, station, piece_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
-    for (const { menuItem, qty, note, name, unit_price_cents, grams, station } of lines) {
-      insertItem.run(orderId, menuItem.id, name, unit_price_cents, qty, station ? 1 : 0, note, grams, station);
+    for (const { menuItem, qty, note, name, unit_price_cents, grams, station, piece_id } of lines) {
+      insertItem.run(orderId, menuItem.id, name, unit_price_cents, qty, station ? 1 : 0, note, grams, station, piece_id);
     }
     const sold = new Map();
     for (const { menuItem, qty } of lines) sold.set(menuItem.id, (sold.get(menuItem.id) ?? 0) + qty);
-    announceStockChanges = applyRecipes(req, sold, `Order #${receiptLabel({ station, receipt_no: next })}`);
+    const recipes = applyRecipes(req, sold, `Order #${receiptLabel({ station, receipt_no: next })}`), pieces = sellPieces(req, orderId);
+    announceStockChanges = () => { recipes(); pieces(); };
     db.exec('RELEASE order_write');
   } catch (err) {
     db.exec('ROLLBACK TO order_write; RELEASE order_write');
@@ -182,13 +192,14 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
 
   const before = new Map(); // line key -> { name, unit_price_cents, sends_to_kitchen, qty }
   for (const i of order.items) {
-    const key = lineKey(i.menu_item_id, i.grams), prev = before.get(key);
+    const key = lineKey(i.menu_item_id, i.grams, i.piece_id), prev = before.get(key);
     before.set(key, { ...i, qty: (prev?.qty ?? 0) + i.qty, ready_qty: (prev?.ready_qty ?? 0) + i.ready_qty });
   }
 
-  const wanted = new Map(), notes = new Map(), weights = new Map();
-  for (const { menuItemId, qty, note, grams } of items) {
-    const id = lineKey(Number(menuItemId), grams);
+  const wanted = new Map(), notes = new Map(), weights = new Map(), pieceIds = new Map();
+  for (const { menuItemId, qty, note, grams, pieceId } of items) {
+    const id = lineKey(Number(menuItemId), grams, pieceId);
+    if (pieceId != null) pieceIds.set(id, pieceId);
     if (!Number.isInteger(qty) || qty < 1) return res.status(400).json({ error: 'Invalid quantity' });
     wanted.set(id, (wanted.get(id) ?? 0) + qty);
     weights.set(id, [Number(menuItemId), grams ?? null]);
@@ -212,10 +223,14 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
     const menuItem = findSellable.get(menuItemId);
     if (!menuItem) return res.status(400).json({ error: `Item ${menuItemId} is not on the menu` });
     if (menuItem.unavailable_since) return res.status(400).json({ error: `${menuItem.name} is marked unavailable` });
-    const sold = sellAs(menuItem, grams);
+    // A steak added on an edit is a piece from stock too.
+    let piece;
+    try { piece = byWeight(menuItem) ? pieceForSale(menuItem, pieceIds.get(id)) : null; } catch (e) { return res.status(409).json({ error: e.message }); }
+    if (piece && qty !== 1) return res.status(400).json({ error: `Each ${menuItem.name} piece is sold once, one per line` });
+    const sold = sellAs(menuItem, piece ? piece.grams : grams);
     if (typeof sold === 'string') return res.status(400).json({ error: sold });
     const station = prepStation(menuItem);
-    lines.push({ key: id, menu_item_id: menuItemId, sends_to_kitchen: station ? 1 : 0, station, qty, note: notes.get(id) ?? '', ...sold });
+    lines.push({ key: id, menu_item_id: menuItemId, sends_to_kitchen: station ? 1 : 0, station, qty, note: notes.get(id) ?? '', ...sold, piece_id: piece?.id ?? null });
   }
 
   // "+1 Fries, −1 Iced Tea" for the activity log.
@@ -242,11 +257,11 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
   // An item the kitchen already marked ready stays ready unless more of it was added.
   const readyAt = new Map();
   for (const i of order.items) {
-    const key = lineKey(i.menu_item_id, i.grams);
+    const key = lineKey(i.menu_item_id, i.grams, i.piece_id);
     const ready = readyAt.has(key) ? readyAt.get(key) && i.kitchen_ready_at : i.kitchen_ready_at;
     readyAt.set(key, ready || null);
   }
-  const startedAt = new Map(order.items.map((i) => [lineKey(i.menu_item_id, i.grams), i.kitchen_started_at ?? null]));
+  const startedAt = new Map(order.items.map((i) => [lineKey(i.menu_item_id, i.grams, i.piece_id), i.kitchen_started_at ?? null]));
   for (const l of lines) {
     const kept = l.qty <= (before.get(l.key)?.qty ?? 0);
     l.kitchen_ready_at = kept ? readyAt.get(l.key) ?? null : null;
@@ -274,10 +289,10 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
   try {
     const retained = new Set(lines.filter(l => l.id).map(l => l.id));
     for (const old of order.items) if (!retained.has(old.id)) db.prepare('DELETE FROM order_items WHERE id = ?').run(old.id);
-    const insertItem = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note, kitchen_ready_at, kitchen_started_at, grams, station) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const insertItem = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, unit_price_cents, qty, sends_to_kitchen, ready_qty, note, kitchen_ready_at, kitchen_started_at, grams, station, piece_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const l of lines) {
       if (l.id) db.prepare('UPDATE order_items SET qty = ?, ready_qty = ?, note = ?, kitchen_ready_at = ?, kitchen_started_at = ? WHERE id = ?').run(l.qty, l.ready_qty, l.note ?? '', l.kitchen_ready_at, l.kitchen_started_at, l.id);
-      else insertItem.run(order.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, 0, l.note, l.kitchen_ready_at, l.kitchen_started_at, l.grams, l.station);
+      else insertItem.run(order.id, l.menu_item_id, l.name, l.unit_price_cents, l.qty, l.sends_to_kitchen, 0, l.note, l.kitchen_ready_at, l.kitchen_started_at, l.grams, l.station, l.piece_id ?? null);
     }
     const now = new Date().toISOString();
     db.prepare(
@@ -289,7 +304,9 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
     ).run(subtotal, tax, total, bill.discount_cents, JSON.stringify(discount), kitchenStatus, reopened ? 1 : 0, reopened ? 1 : 0, finished ? 1 : 0, now, now, order.id);
     logActivity(req, 'order.edited',
       `Edited order #${order.receipt_label}: ${changes.join(', ')} (${money(order.total_cents)} → ${money(total)})`, order.id);
-    announceStockChanges = applyRecipes(req, sold, `Order #${order.receipt_label} edited`);
+    // A steak piece whose line came off goes back in stock.
+    const recipes = applyRecipes(req, sold, `Order #${order.receipt_label} edited`), back = returnPieces(req, order.id), added = sellPieces(req, order.id);
+    announceStockChanges = () => { recipes(); back(); added(); };
     db.exec('RELEASE order_write');
   } catch (err) {
     db.exec('ROLLBACK TO order_write; RELEASE order_write');
@@ -297,6 +314,11 @@ app.patch('/api/orders/:id', requireRole(...SELLERS), (req, res) => {
   }
   announceStockChanges();
 
+  // What came off the order (a line removed or made smaller): its station prints an ORDER CANCELLED slip.
+  const kept = new Map(lines.filter((l) => l.id).map((l) => [l.id, l.qty]));
+  const removed = order.items.filter((i) => i.sends_to_kitchen !== 0)
+    .map((i) => ({ name: i.name, station: i.station ?? 'kitchen', qty: i.qty - (kept.get(i.id) ?? 0) })).filter((i) => i.qty > 0);
+  if (removed.length) void printCancelled(order, removed).catch(() => {});
   const updated = loadOrder(order.id);
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.updated', updated);
   if (updated.table_id) announceTables();
@@ -323,7 +345,8 @@ app.post('/api/orders/:id/void', requireRole(...SELLERS), (req, res) => {
       `UPDATE orders SET status = 'voided', void_reason = ?, voided_at = ?, voided_by = ?, kitchen_status = ? WHERE id = ?`
     ).run(reason, new Date().toISOString(), req.role, kitchenStatus, order.id);
     logActivity(req, 'order.voided', `Voided order #${order.receipt_label} (${money(order.total_cents)}): ${reason}`, order.id);
-    announceStockChanges = applyRecipes(req, returned, `Order #${order.receipt_label} voided`);
+    const recipes = applyRecipes(req, returned, `Order #${order.receipt_label} voided`), pieces = returnPieces(req, order.id, true);
+    announceStockChanges = () => { recipes(); pieces(); };
     db.exec('RELEASE order_write');
   } catch (err) {
     db.exec('ROLLBACK TO order_write; RELEASE order_write');
@@ -331,6 +354,9 @@ app.post('/api/orders/:id/void', requireRole(...SELLERS), (req, res) => {
   }
   announceStockChanges();
 
+  // A voided order: every station still making something from it prints an ORDER CANCELLED slip.
+  const cancelled = order.items.filter((i) => i.sends_to_kitchen !== 0 && i.qty > 0).map((i) => ({ name: i.name, station: i.station ?? 'kitchen', qty: i.qty }));
+  if (cancelled.length) void printCancelled(order, cancelled).catch(() => {});
   const updated = loadOrder(order.id);
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.updated', updated);
   if (updated.table_id) announceTables();

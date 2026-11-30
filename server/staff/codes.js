@@ -55,6 +55,8 @@ const RULES = [
   { method: 'POST', path: /^\/api\/inventory\/\d+\/stock$/, role: 'inventory', action: 'change stock' },
   { method: 'PATCH', path: /^\/api\/inventory\/\d+$/, role: 'inventory', action: 'change stock' },
   { method: 'POST', path: /^\/api\/inventory\/\d+\/stock$/, role: 'pos', action: 'change stock', always: true },
+  { method: 'POST', path: /^\/api\/inventory\/(\d+|pieces\/\d+\/remove)\/?(pieces)?$/, role: 'inventory', action: 'change stock' },
+  { method: 'POST', path: /^\/api\/inventory\/(\d+|pieces\/\d+\/remove)\/?(pieces)?$/, role: 'pos', action: 'change stock', always: true },
   { method: 'PATCH', path: /^\/api\/inventory\/\d+$/, role: 'pos', action: 'change stock', always: true },
 ];
 // Wrong codes are slowed down like PINs: 8 in a row from one address locks codes for 5 minutes.

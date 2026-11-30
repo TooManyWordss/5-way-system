@@ -64,7 +64,10 @@ test('stations print before Start, and the till prints slips for stations that d
     for (const m of [drink, food]) { await pos.getByLabel('Search table menu').fill(m.name); await pos.locator('.dining-menu button').filter({ hasText: m.name }).first().click(); }
     await pos.getByRole('button', { name: 'Send order to kitchen', exact: true }).click();
     await pos.waitForFunction(() => window.__prints.length > 0, null, { timeout: 15000 });
-    const slip = (await pos.evaluate(() => window.__prints))[0];
+    const printed = (await pos.evaluate(() => window.__prints))[0];
+    // The cashier's copy of the whole order comes first (food and drinks, each with its total), then the barista slip.
+    const copy = printed.slice(0, printed.indexOf('BARISTA ORDER')), slip = printed.slice(printed.indexOf('BARISTA ORDER'));
+    assert.ok(copy.includes('CASHIER COPY') && copy.includes(food.name) && copy.includes(drink.name) && copy.includes('Food total') && copy.includes('Drinks total') && !copy.includes('₱0.00'), copy);
     assert.ok(/barista/i.test(slip) && slip.includes(drink.name) && !slip.includes(food.name), slip);
     // The kitchen tablet prints the table's food itself.
     await kitchen.waitForFunction(() => String.fromCharCode(...window.__printed).includes('Garden 1'), null, { timeout: 20000 });
@@ -165,7 +168,10 @@ test('the till can print the kitchen’s slips on a printer of its own, and fall
     await pos.waitForFunction(() => window.__paper.A.length > 0 && window.__paper.B.length > 0, null, { timeout: 20000 });
     let [a, b] = [await paper('A'), await paper('B')];
     assert.ok(b.includes(' KITCHEN ORDER ') && b.includes(food.name) && !b.includes(drink.name), b);
-    assert.ok(a.includes(' BARISTA ORDER ') && a.includes(drink.name) && !a.includes(food.name), a);
+    // The receipt printer has the cashier's copy of the whole order (food and drinks with their totals), then the barista slip.
+    const copyPart = a.slice(0, a.indexOf(' BARISTA ORDER ')), baristaPart = a.slice(a.indexOf(' BARISTA ORDER '));
+    assert.ok(copyPart.includes(' CASHIER COPY ') && copyPart.includes(food.name) && copyPart.includes(drink.name) && copyPart.includes('Food total') && copyPart.includes('Drinks total'), copyPart);
+    assert.ok(baristaPart.includes(drink.name) && !baristaPart.includes(food.name), baristaPart);
     // The kitchen's printer stops working: its slip comes off the receipt printer instead.
     await pos.evaluate(() => { window.__broken.B = true; window.__paper.A.length = 0; });
     await order();

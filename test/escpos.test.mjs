@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { encodeKitchenSlip, encodeReceipt, joinPrints, tearOff } from '../client/src/printing/escpos.ts';
+import { encodeKitchenSlip, encodeOrderCopy, encodeReceipt, joinPrints, tearOff } from '../client/src/printing/escpos.ts';
 import { darkBox, toBitmap } from '../client/src/printing/logo.ts';
 
 const settings = { name: 'Café Ambiente', header: ['Iligan City'], footer: ['Thank you!'] };
@@ -179,4 +179,20 @@ test('the receipt has the logo, spaced-out items with unit prices, the discount,
   assert.ok(text(tearOff({ columns: 32, cut: false, drawer: false })).includes('tear here'));
   // Without a logo the café's name prints large instead.
   assert.ok(text(encodeReceipt(order, settings, { columns: 32, cut: false, drawer: false })).includes('Cafe Ambiente'));
+});
+
+test("the cashier's copy lists food and drinks apart, each with its total, and the order total", () => {
+  const out = text(encodeOrderCopy({
+    label: '1007', created_at: '2026-11-29T04:00:00Z', table_name: 'C-1', guests: 2, staff_name: 'Ben', status: 'open', total_cents: 77000,
+    items: [{ name: 'Spicy Chicken Kebab', qty: 2, unit_price_cents: 22000, station: 'kitchen', sends_to_kitchen: 1 },
+      { name: 'Iced Latte', qty: 1, unit_price_cents: 18000, station: 'barista', sends_to_kitchen: 1 }, { name: 'Bottled Water', qty: 1, unit_price_cents: 15000, station: null, sends_to_kitchen: 0 }],
+  }, { columns: 32, cut: false, drawer: false }));
+  for (const part of ['CASHIER COPY', 'C-1', 'Order #1007', 'FOOD (KITCHEN)', '2 x Spicy Chicken Kebab', 'Food total', 'P440.00', 'DRINKS (BARISTA)', 'Drinks total', 'P180.00', 'OTHER', 'ORDER TOTAL', 'P770.00', 'Served by Ben', 'Unpaid']) {
+    assert.ok(out.includes(part), `${part} in the copy`);
+  }
+});
+
+test('an ORDER CANCELLED slip names each item taken off', () => {
+  const out = text(encodeKitchenSlip({ label: '1007', prep: 'kitchen', banner: 'ORDER CANCELLED', table_name: 'C-1', created_at: '2026-11-29T04:00:00Z', items: [{ qty: 2, name: 'Spicy Chicken Kebab' }] }, { columns: 32, cut: false, drawer: false }));
+  for (const part of ['KITCHEN ORDER', 'C-1', '*** ORDER CANCELLED ***', 'REMOVED: 2 x Spicy Chicken', 'Kebab']) assert.ok(out.includes(part), part);
 });

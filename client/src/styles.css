@@ -612,3 +612,16 @@ body.kb-open .dialog-backdrop{bottom:var(--kb-h)}body.kb-open .toast{bottom:calc
   .pos-head .head-right{margin-left:auto}
 }
 .staff-code{font-variant-numeric:tabular-nums;letter-spacing:.12em}
+
+/* ---------- Steaks stocked piece by piece ---------- */
+.piece-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;max-height:50vh;overflow:auto}
+.piece-btn{display:grid;gap:2px;justify-items:start;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2);color:var(--text);font:inherit;cursor:pointer;text-align:left}
+.piece-btn strong{font-size:1.2rem}
+.piece-btn small{color:var(--muted)}
+.piece-btn:active{border-color:var(--accent)}
+.pieces-panel{display:grid;gap:10px;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.pieces-panel h3{margin:0}
+.piece-weights{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
+.piece-weights label{display:grid;gap:4px;font-size:.85rem;color:var(--muted)}
+.piece-list{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:0}
+.piece-list li{display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--border);border-radius:999px;background:var(--surface-2);font-size:.9rem}

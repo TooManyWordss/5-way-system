@@ -43,6 +43,7 @@ app.post('/api/inventory/:id/stock', (req, res) => {
   const { kind, amount } = req.body ?? {};
   const note = typeof req.body?.note === 'string' && req.body.note.trim() ? req.body.note.trim().slice(0, 140) : null;
   if (!['count', 'received', 'prepped', 'used'].includes(kind)) return res.status(400).json({ error: 'Choose count, received, prepped or used' });
+  if (item.weighed) return res.status(400).json({ error: `${item.name} is stocked piece by piece: add pieces with their weights, or take a piece out` });
   if (kind === 'prepped' && item.kind !== 'portion') return res.status(400).json({ error: `${item.name} isn't a portion the kitchen preps` });
   if (!isQty(amount) || (kind !== 'count' && amount === 0)) return res.status(400).json({ error: 'Enter an amount' });
   if (kind === 'used' && amount > item.quantity + 1e-9) {

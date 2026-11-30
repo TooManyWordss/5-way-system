@@ -41,7 +41,7 @@ export function useSession(role: Role) {
   return { user, ready };
 }
 // What the server asks a screen directly: whether it prints its own slips, or to print another station's.
-export type LiveAsks = { status?: () => object; takeover?: (data: any) => Promise<boolean> };
+export type LiveAsks = { status?: () => object; takeover?: (data: any) => Promise<boolean>; print?: (slip: any) => Promise<boolean> };
 export function useLive(onEvent?: (event: string, data: any) => void, asks?: LiveAsks) {
   const [state, setState] = useState<'Connecting' | 'Live' | 'Offline'>('Connecting');
   const asked = useRef(asks); asked.current = asks;
@@ -52,6 +52,8 @@ export function useLive(onEvent?: (event: string, data: any) => void, asks?: Liv
     // The server asks before the till decides whether to print a paper slip: a screen that answers is really there.
     socket.on('screen.check', (answer?: (r: object) => void) => answer?.(asked.current?.status?.() ?? {}));
     socket.on('slips.takeover', async (data: any, answer?: (r: object) => void) => answer?.({ ok: await (asked.current?.takeover?.(data) ?? Promise.resolve(false)).catch(() => false) }));
+    // The server asks a station to print a slip now (an ORDER CANCELLED slip): the screen answers whether it did.
+    socket.on('slip.print', async (data: any, answer?: (r: object) => void) => answer?.({ ok: await (asked.current?.print?.(data) ?? Promise.resolve(false)).catch(() => false) }));
     socket.on('connect_error', (e) => { setState('Offline'); if (e.message === 'unauthorized') { clearCachedSessions(); location.href = storeUrl(`/login?role=${roleFromPath()}`); } });
     const events = ['order.created','order.updated','ticket.updated','menu.requested','menu.updated','inventory.updated','inventory.low','security.updated','stores.updated','tables.updated','dining.updated','screens.updated','pickup.updated','bill.requested','slips.unprinted','pin.used'];
     events.forEach((event) => socket.on(event, (data) => { if(['dining.updated','tables.updated','order.created','order.updated','ticket.updated','pickup.updated'].includes(event)) window.dispatchEvent(new Event('dining.live')); onEvent?.(event, data); }));

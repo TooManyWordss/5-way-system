@@ -64,7 +64,7 @@ export function applyRecipes(req, soldByMenuItem, note) {
   const changed = new Map(); // inventory id -> stock before the first change
   const recipe = db.prepare(
     `SELECT r.qty, i.* FROM menu_recipes r JOIN inventory_items i ON i.id = r.inventory_item_id
-      WHERE r.menu_item_id = ? AND i.active = 1 AND r.qty > 0`
+      WHERE r.menu_item_id = ? AND i.active = 1 AND r.qty > 0 AND COALESCE(i.weighed, 0) = 0` // steaks stocked by the piece leave with their piece
   );
   const update = db.prepare('UPDATE inventory_items SET quantity = ?, updated_at = ?, updated_by = ? WHERE id = ?');
   const now = new Date().toISOString();

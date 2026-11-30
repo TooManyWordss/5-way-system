@@ -6,5 +6,6 @@ import { seedMenu } from '../menu/seed.js';
 import { seedInventory } from '../inventory/seed.js';
 import { seedStaff } from '../staff/seed.js';
 import { initPinSchema } from '../staff/pins.js';
+import { initPieceSchema } from '../inventory/piece-store.js';
 
-for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); initPinSchema(); seedMenu(); seedInventory(); seedTables(); seedStaff(); initDiningSchema(db); });
+for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); initPinSchema(); seedMenu(); seedInventory(); initPieceSchema(); seedTables(); seedStaff(); initDiningSchema(db); });

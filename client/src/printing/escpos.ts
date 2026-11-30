@@ -156,11 +156,50 @@ export function encodeKitchenSlip(r: ReceiptData, options: PrintOptions) {
   // A preparation note goes under its item in normal-size text; a line taken off a changed order says so.
   (r.items ?? []).forEach((i, n) => {
     if (n) p.gap(24);
-    p.row(i.qty ? `${i.qty} x ${i.name ?? ''}` : `REMOVED: ${i.name ?? ''}`, '');
+    // An ORDER CANCELLED slip lists what was taken off, so the station stops making it.
+    p.row(r.banner === 'ORDER CANCELLED' ? `REMOVED: ${i.qty} x ${i.name ?? ''}` : i.qty ? `${i.qty} x ${i.name ?? ''}` : `REMOVED: ${i.name ?? ''}`, '');
     if (i.note) p.size(false, false).bold(false).row(`   - ${i.note}`, '').bold(true).size(false, true);
   });
   p.size(false, false).bold(false).rule('=');
   p.raw(LF, LF, LF, LF);
+  if (options.cut) p.raw(GS, 0x56, 0x42, 0x00);
+  return p.done();
+}
+
+// The cashier's copy of an order: every item, food (kitchen) and drinks (barista) apart, with the total of each and
+// of the order. It prints at the till for every order, whoever took it, so the cashier sees the whole order.
+export type CopyLine = { qty: number; name?: string; unit_price_cents?: number; station?: string | null; sends_to_kitchen?: number; note?: string | null };
+export function copySections(items: CopyLine[]) {
+  const at = (i: CopyLine) => (i.sends_to_kitchen === 0 ? 'other' : i.station === 'barista' ? 'barista' : 'kitchen');
+  return ([['kitchen', 'FOOD (KITCHEN)'], ['barista', 'DRINKS (BARISTA)'], ['other', 'OTHER']] as const)
+    .map(([key, title]) => { const lines = items.filter((i) => i.qty > 0 && at(i) === key); return { key, title, lines, total: lines.reduce((n, i) => n + i.qty * (i.unit_price_cents ?? 0), 0) }; })
+    .filter((s) => s.lines.length);
+}
+export function encodeOrderCopy(r: ReceiptData, options: PrintOptions) {
+  const p = new Receipt(options.columns);
+  p.align('center').bold(true).reverse(true).size(true, true).line(' CASHIER COPY ').size(false, false).reverse(false);
+  p.size(false, true).line(r.table_name ?? 'Takeout').size(false, false).bold(false);
+  p.line([r.guests ? `${r.guests} guest${r.guests === 1 ? '' : 's'}` : '', r.label ? `Order #${r.label}` : ''].filter(Boolean).join(' - ')).line(clock(r.created_at));
+  if (r.offline) p.line('Saved offline');
+  if (r.reprint) p.line('*** REPRINT ***');
+  for (const line of receiptPeople({ staff_name: r.staff_name, billed_by_name: r.billed_by_name, status: r.status, heading: r.heading })) p.line(line);
+  p.align('left').rule('=');
+  const sections = copySections((r.items ?? []) as CopyLine[]);
+  // A tab's order sent to the kitchen has no total of its own yet: the copy adds up its lines.
+  const orderTotal = r.total_cents ? r.total_cents : sections.reduce((n, sec) => n + sec.total, 0);
+  for (const section of sections) {
+    p.bold(true).line(section.title).bold(false);
+    for (const i of section.lines) {
+      p.row(`${i.qty} x ${i.name ?? ''}`, peso(i.qty * (i.unit_price_cents ?? 0)));
+      if (i.note) p.line(`   - ${i.note}`);
+    }
+    p.bold(true).row(`${section.key === 'kitchen' ? 'Food' : section.key === 'barista' ? 'Drinks' : 'Other'} total`, peso(section.total)).bold(false).rule();
+  }
+  if (r.discount_cents) p.row('Discount', `-${peso(r.discount_cents)}`);
+  if (r.tax_cents) p.row('Tax', peso(r.tax_cents));
+  p.bold(true).size(false, true).row('ORDER TOTAL', peso(orderTotal)).size(false, false).bold(false);
+  if (r.status === 'open') p.line('Unpaid - on the table bill');
+  p.rule('=').raw(LF, LF, LF, LF);
   if (options.cut) p.raw(GS, 0x56, 0x42, 0x00);
   return p.done();
 }

@@ -27,6 +27,11 @@ export async function answeringScreens(roles, store = currentStore(), ms = 2500)
     .map((s) => s.timeout(ms).emitWithAck('screen.check').then((r) => r?.prints === false ? 0 : 1, () => 0)))));
   return Object.fromEntries(roles.map((role, n) => [role, answers[n].reduce((a, b) => a + b, 0)]));
 }
+// Asks a role's screens to do something (print a slip); true when one of them says it did.
+export async function askScreens(role, event, payload, store = currentStore(), ms = 8000) {
+  const answers = await Promise.all(realScreens(store, role).map((s) => s.timeout(ms).emitWithAck(event, payload).then((r) => !!r?.ok, () => false)));
+  return answers.some(Boolean);
+}
 // A station whose printer can't print hands its slips over: the first till that answers prints them.
 export async function handToTill(payload, store = currentStore(), ms = 8000) {
   for (const s of realScreens(store, 'pos')) {

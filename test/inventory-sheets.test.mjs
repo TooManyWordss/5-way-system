@@ -27,7 +27,9 @@ test('the kitchen sheets load as stock: sales take portions, prepping takes ingr
     assert.deepEqual(s['Putanesca / Mushroom'].used_in, ['Beef and Mushroom', 'Beef Puttanesca']);
     assert.ok(s.Ahos.used_in.includes('1 Cup Garlic Rice') && s.Ahos.used_in.includes('Roasted Shrimp (prep)'));
     assert.deepEqual(s['Seafood Sotanghon'].prep_uses, ['Sotanghon']);
-    for (const unlinked of ['AS Ribeye', 'Demkota', 'Japanese Wagyu', 'Marinara / Seafood Pasta', 'Shrimp Pasta', 'Shrimp Pasta 2']) assert.deepEqual(s[unlinked].used_in, [], unlinked);
+    for (const unlinked of ['AS Ribeye', 'Demkota', 'Marinara / Seafood Pasta', 'Shrimp Pasta', 'Shrimp Pasta 2']) assert.deepEqual(s[unlinked].used_in, [], unlinked);
+    // The Wagyu steak sells its pieces from the Japanese Wagyu stock (stocked piece by piece).
+    assert.deepEqual(s['Japanese Wagyu'].used_in, ['Japanese Kobe A5 Wagyu Steak']);
     // The owner's later answers: Angus patties in the burgers (two in the Double), a drumstick in the pancit,
     // and two portions that weren't on the sheets.
     assert.deepEqual(s['Angus Patty'].used_in, ['Classic American Angus Cheese Burger', 'Double Cheese Burger', 'Truffle Cheese Burger']);

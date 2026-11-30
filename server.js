@@ -18,6 +18,7 @@ import './server/passkeys/routes.js';
 import './server/staff/routes.js';
 import './server/menu/routes.js';
 import './server/inventory/routes.js';
+import './server/inventory/pieces.js';
 import './server/tables/routes.js';
 import './server/sales/routes.js';
 import './server/kitchen/routes.js';
