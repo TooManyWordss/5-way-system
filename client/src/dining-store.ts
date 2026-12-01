@@ -51,13 +51,12 @@ export function projected(cache: Cache, role: string): Snapshot {
 }
 let deviceId = localStorage.getItem('5way.ambiente.dining.device');
 if (!deviceId) { deviceId = uid(); localStorage.setItem('5way.ambiente.dining.device', deviceId); }
-// staffPin: the cashier PIN some actions need. It's kept on this device only until the action is sent.
-export async function enqueue(role: string, type: string, targetId: string, payload: any, expectedVersion?: number, staffPin?: string) {
+export async function enqueue(role: string, type: string, targetId: string, payload: any, expectedVersion?: number) {
   let operation!: DiningOperation;
   await updateCache(cache => {
     const state = projected(cache, role);
     const record = type === 'counter.kitchen' ? state.counterOrders[targetId] : type.startsWith('table.') ? state.tables[targetId] : state.visits[targetId];
-    operation = { id: uid(), deviceId: deviceId!, at: new Date().toISOString(), type, targetId, expectedVersion: expectedVersion ?? record?.version ?? 0, payload, ...(staffPin ? { staffPin } : {}) };
+    operation = { id: uid(), deviceId: deviceId!, at: new Date().toISOString(), type, targetId, expectedVersion: expectedVersion ?? record?.version ?? 0, payload };
     const previous = cache.queue.at(-1);
     if (previous) operation.dependsOn = previous.operation.id;
     applyDining(state, operation, { role, menu: state.menu, taxRate: state.taxRate });

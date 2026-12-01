@@ -5,7 +5,9 @@ import { matchesSecret, secretFor } from './secrets.js';
 import { can, isRole, loginFailures, readSession, requireRole, SELLERS, sessionCookie, startSession } from './sessions.js';
 import { pinAllowed } from '../core/settings.js';
 import { app } from '../core/http.js';
-import { isPin, logPin, screenName, staffByPin } from '../staff/pins.js';
+import { db } from '../core/db.js';
+import { logPin, screenName } from '../staff/pins.js';
+import { ALL_ROLES, isCode, staffByCode } from '../staff/codes.js';
 import { logActivity } from '../sales/orders.js';
 
 // On the café tablet, requests that arrive through the internet link (cloudflared marks them with
@@ -45,6 +47,16 @@ for (const [role, page] of Object.entries(PAGE)) {
   });
 }
 
+// The general terminal (a panel picker) was removed: old bookmarks land on the main page.
+app.get('/terminal', (req, res) => res.redirect(storePath(req, '/')));
+
+// The owner's view of every screen side by side on one page.
+app.get('/terminal/all', (req, res) => {
+  if (readSession(req.headers.cookie)?.role !== 'admin') return res.redirect(storePath(req, '/login?role=admin&next=terminal'));
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+});
+
 app.post('/api/login', (req, res) => {
   const { role, secret } = req.body ?? {};
   if (!isRole(role)) return res.status(400).json({ error: 'Unknown screen' });
@@ -61,28 +73,32 @@ app.post('/api/login', (req, res) => {
     return res.status(status).json({ error });
   };
 
-  // A staff member's own 4-digit PIN opens their own screen and nothing else.
-  const staff = role !== 'admin' ? staffByPin(secret) : null;
+  // A staff member's own code opens their own screen and nothing else.
+  const staff = role !== 'admin' ? staffByCode(secret, ALL_ROLES) : null;
   if (staff) {
+    if (db.prepare('SELECT starter_code FROM staff WHERE id = ?').get(staff.id)?.starter_code) {
+      logPin(role, staff, 'sign-in', 'denied', null, 'Starter code: the owner has to set their own code first');
+      return fail(403, "That's a starter code, so it can't sign in. Ask the owner to set your own code in Staff & access.");
+    }
     if (staff.role !== role) {
       logPin(role, staff, 'sign-in', 'denied', null, `Tried to open the ${screenName(role)}`);
-      return fail(403, `That PIN is for the ${screenName(staff.role)}. It can't open the ${screenName(role)}.`);
+      return fail(403, `That code is for the ${screenName(staff.role)}. It can't open the ${screenName(role)}.`);
     }
     loginFailures.delete(key);
     logPin(role, staff, 'sign-in', 'ok');
-    logActivity({ role, staff }, 'signed.in', `${staff.name} signed in with their PIN`);
+    logActivity({ role, staff }, 'signed.in', `${staff.name} signed in with their code`);
     startSession(req, res, role, staff.id);
     return res.json({ role, home: storePath(req, `/${role}`), name: staff.name });
   }
 
   const shared = pinAllowed(role) && secretFor(role);
-  if (!shared && !isPin(secret)) {
+  if (!shared && !isCode(secret)) {
     return res.status(403).json({ error: secretFor(role)
-      ? 'The shared PIN is turned off. Use your own 4-digit PIN, Face ID or fingerprint.'
-      : 'No PIN is set for this screen. Use your own 4-digit PIN, Face ID or fingerprint, or ask the owner.' });
+      ? 'The shared PIN is turned off. Use your own staff code, Face ID or fingerprint.'
+      : 'No PIN is set for this screen. Use your own staff code, Face ID or fingerprint, or ask the owner.' });
   }
   if (!shared || !matchesSecret(role, secret)) {
-    if (role !== 'admin' && isPin(secret)) logPin(role, null, 'sign-in', 'wrong');
+    if (role !== 'admin' && isCode(secret)) logPin(role, null, 'sign-in', 'wrong');
     return fail(401, role === 'admin' ? 'Wrong password' : 'Wrong PIN');
   }
 
@@ -98,8 +114,9 @@ app.post('/api/logout', (req, res) => {
 
 app.use('/api/menu', requireRole(...SELLERS));
 app.use('/api/pos', requireRole(...SELLERS));
-app.use('/api/kitchen', requireRole('kitchen'));
-app.use('/api/inventory', requireRole(...STOCK_KEEPERS));
+app.use('/api/kitchen', requireRole('kitchen', 'barista'));
+// The cashier can edit stock too, always with their own staff code (see staff/codes.js).
+app.use('/api/inventory', requireRole(...STOCK_KEEPERS, 'pos'));
 app.use('/api/admin', requireRole('admin'));
 
 app.use('/api/orders', requireRole('pos', 'barista', 'kitchen'));

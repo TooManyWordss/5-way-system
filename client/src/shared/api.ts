@@ -1,16 +1,15 @@
 import { screenPath, storageKey, storeUrl, STORE } from './store';
 import type { Role } from './types';
 
-export async function api<T = any>(url: string, options: { method?: string; body?: unknown; form?: FormData; redirectOnUnauthorized?: boolean } = {}): Promise<T> {
+export async function api<T = any>(url: string, options: { method?: string; body?: unknown; form?: FormData; redirectOnUnauthorized?: boolean; timeoutMs?: number } = {}): Promise<T> {
   const headers: HeadersInit = options.form ? {} : options.body ? { 'Content-Type': 'application/json' } : {};
-  const response = await fetch(storeUrl(url), { method: options.method ?? 'GET', credentials: 'same-origin', headers, body: options.form ?? (options.body ? JSON.stringify(options.body) : undefined) });
+  const response = await fetch(storeUrl(url), { method: options.method ?? 'GET', credentials: 'same-origin', headers, body: options.form ?? (options.body ? JSON.stringify(options.body) : undefined), signal: options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined });
   const payload = await response.json().catch(() => ({}));
   if (response.status === 401) {
     if (options.redirectOnUnauthorized !== false) { clearCachedSessions(); location.href = storeUrl(`/login?role=${roleFromPath()}`); }
     throw Object.assign(new Error(payload.error ?? 'Please log in'), { status: 401 });
   }
-  // code 'pin': the staff PIN was missing, wrong or from another role, so the PIN pad stays open.
-  if (!response.ok) throw Object.assign(new Error(payload.error ?? `Request failed (${response.status})`), { status: response.status, code: payload.code });
+  if (!response.ok) throw Object.assign(new Error(payload.error ?? `Request failed (${response.status})`), { status: response.status });
   if (payload.undoId && STORE === 'ambiente') { window.dispatchEvent(new CustomEvent('dining.saved', { detail: payload.undoId })); window.dispatchEvent(new Event('dining.business')); }
   return payload as T;
 }

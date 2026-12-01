@@ -53,6 +53,9 @@ test('table lifecycle, offline conflicts, readiness, refunds, and business undo'
     });
     await t.test('partial readiness, quantity cancellation, extra submission, FIFO timestamps', async () => {
       await act('kitchen.line', visit, { submissionId: submission, lineId: firstLine, ready_qty: 1 }, kitchen);
+      // One piece of a table's order ready: the till already lists it, the rest still cooking.
+      const partTable = (await request('/api/pos/ready', pos)).data.find(p => p.key === `table:${submission}`);
+      assert.deepEqual([partTable.complete, partTable.ready, partTable.total, partTable.items[0].keys], [false, 1, 3, [`line:${firstLine}:1`]]);
       let state = await snapshot(), v = state.visits[visit], originalTime = v.submissions[0].submitted_at;
       assert.equal(ticketState(v.submissions[0]), 'preparing');
       await act('visit.line', visit, { lineId: firstLine, qty: 2, note: 'No onions; sauce aside' });
@@ -61,12 +64,28 @@ test('table lifecycle, offline conflicts, readiness, refunds, and business undo'
       assert.equal(v.submissions[0].lines[0].changes[0].previous_qty, 3);
       await act('kitchen.ready', visit, { submissionId: submission }, kitchen);
       assert.equal(ticketState((await snapshot()).visits[visit].submissions[0]), 'ready');
+      // A tab opened at a table that isn't on the floor map is still counted by the table heatmap, listed apart.
+      const heat = (await request('/api/admin/table-heat?days=7', owner)).data;
+      assert.deepEqual(heat.others.map(u => [u.name, u.seatings, u.guests]), [['Garden', 1, 3]]);
+      // The till lists the finished table order as ready to collect.
+      const pickups = (await request('/api/pos/ready', pos)).data;
+      assert.deepEqual(pickups.map(p => [p.key, p.title, p.complete, p.items.map(i => [i.name, i.qty, i.note])]), [[`table:${submission}`, 'Garden', true, [[item.name, 2, 'No onions; sauce aside']]]]);
       const current = (await snapshot()).menu.find(m => m.id === item.id);
       await act('visit.submit', visit, { submissionId: id(), lines: [{ id: id(), menu_item_id: current.id, name: current.name, unit_price_cents: current.price_cents, sends_to_kitchen: current.sends_to_kitchen, qty: 1, note: '' }] });
       v = (await snapshot()).visits[visit];
       assert.equal(v.first_order_at, originalTime);
       assert.ok(v.submissions[1].submitted_at > originalTime);
       assert.equal(ticketState(v.submissions[1]), 'new');
+      // A steak sold by weight is named and priced by its weight; a line without one, or with the per-gram price, is refused.
+      const wagyu = (await snapshot()).menu.find(m => m.name === 'Japanese Kobe A5 Wagyu Steak');
+      const steak = (extra) => ({ id: id(), menu_item_id: wagyu.id, sends_to_kitchen: wagyu.sends_to_kitchen, qty: 1, note: '', ...extra });
+      const vers = (await snapshot()).visits[visit].version;
+      for (const bad of [{ name: wagyu.name, unit_price_cents: wagyu.price_cents }, { name: wagyu.name, unit_price_cents: wagyu.price_cents, grams: 85 }]) {
+        assert.notEqual((await sync([envelope('visit.submit', visit, vers, { submissionId: id(), lines: [steak(bad)] })])).data.results[0].status, 'applied');
+      }
+      await act('visit.submit', visit, { submissionId: id(), lines: [steak({ name: 'Japanese Kobe A5 Wagyu Steak (M · 85 g)', unit_price_cents: 170000, grams: 85 })] });
+      const weighed = (await snapshot()).visits[visit].submissions[2].lines[0];
+      assert.deepEqual([weighed.name, weighed.unit_price_cents, weighed.grams], ['Japanese Kobe A5 Wagyu Steak (M · 85 g)', 170000, 85]);
     });
     await t.test('manual discounts, explicit events, one receipt, idempotent retry', async () => {
       await act('visit.discount', visit, { discount: { kind: 'percent', value: 2000, reason: 'Owner-approved concession', label: 'PWD' } });
@@ -151,26 +170,27 @@ test('table lifecycle, offline conflicts, readiness, refunds, and business undo'
       const voided = await request(`/api/dining/business-undo/${sale.data.undoId}`, pos, {});
       assert.equal(voided.status, 200, JSON.stringify(voided.data));
       assert.equal(voided.data.cash_correction_cents, -order.total_cents);
-      const stock = await request('/api/inventory/items', inventory, { name: 'Beans', unit: 'kg', quantity: 10, threshold: 2 });
+      // The inspector counts and edits stock; only the owner adds items.
+      assert.equal((await request('/api/inventory/items', inventory, { name: 'Beans', unit: 'kg', quantity: 10, threshold: 2 })).status, 403);
+      const stock = await request('/api/inventory/items', owner, { name: 'Beans', unit: 'kg', quantity: 10, threshold: 2 });
       assert.equal(stock.status, 201);
       const received = await request(`/api/inventory/${stock.data.id}/stock`, inventory, { kind: 'received', amount: 5 });
       const consumed = await request(`/api/inventory/${stock.data.id}/stock`, inventory, { kind: 'used', amount: 1 });
       assert.equal((await request(`/api/dining/business-undo/${received.data.undoId}`, inventory, {})).status, 409);
       assert.equal((await request(`/api/dining/business-undo/${consumed.data.undoId}`, inventory, {})).status, 200);
-      assert.equal((await request('/api/inventory', inventory)).data[0].quantity, 15);
+      assert.equal((await request('/api/inventory', inventory)).data.find(i => i.id === stock.data.id).quantity, 15);
       const log = (await request('/api/admin/inventory', owner)).data.log;
       assert.equal(log[0].kind, 'undo'); assert.equal(log[0].change, 1);
       assert.equal((await request(`/api/dining/business-undo/${consumed.data.undoId}`, inventory, {})).status, 409);
       assert.equal((await request(`/api/dining/business-undo/${received.data.undoId}`, inventory, {})).status, 200);
-      assert.equal((await request('/api/inventory', inventory)).data[0].quantity, 10);
-      // The barista no longer takes money: the order goes to the cashier, whose sale can be undone as usual.
-      const direct = await request('/api/orders', barista, { clientId: id(), station: 'barista', items: [{ menuItemId: current.id, qty: 1 }], cashTenderedCents: current.price_cents * 2 });
-      assert.equal(direct.status, 400);
-      const sent = await request('/api/bar-orders', barista, { clientId: id(), items: [{ menuItemId: current.id, qty: 1 }] });
-      assert.equal(sent.status, 201);
-      const b = await request('/api/orders', pos, { clientId: id(), barOrderId: sent.data.id, items: [{ menuItemId: current.id, qty: 1 }], cashTenderedCents: current.price_cents * 2 });
-      assert.equal(b.data.sent_from, 'barista');
-      assert.equal((await request(`/api/dining/business-undo/${b.data.undoId}`, pos, {})).status, 200);
+      assert.equal((await request('/api/inventory', inventory)).data.find(i => i.id === stock.data.id).quantity, 10);
+      // The barista login is the waiter's panel: it can't take payment, only send table orders (on the cashier's numbers).
+      assert.equal((await request('/api/orders', barista, { clientId: id(), items: [{ menuItemId: current.id, qty: 1 }], cashTenderedCents: current.price_cents * 2 })).status, 403);
+      const floorTable = (await request('/api/tables', barista)).data[0];
+      const b = await request('/api/orders', barista, { clientId: id(), payLater: true, table: { tableId: floorTable.id, guests: 2 }, items: [{ menuItemId: current.id, qty: 1 }] });
+      assert.equal(b.status, 201);
+      assert.doesNotMatch(b.data.receipt_label, /^B-/);
+      assert.equal((await request(`/api/dining/business-undo/${b.data.undoId}`, barista, {})).status, 403, 'the waiter can’t take back an order; the cashier can');
     });
     await t.test('counter discounts, stable receipt lines, discount-only edits, and chained undo', async () => {
       const current = (await snapshot()).menu.find(m => m.id === item.id);
@@ -189,6 +209,23 @@ test('table lifecycle, offline conflicts, readiness, refunds, and business undo'
       assert.equal((await request(`/api/dining/business-undo/${sale.data.undoId}`, pos, {})).status, 200);
       const invalid = await request('/api/orders', pos, { clientId: id(), items: [{ menuItemId: current.id, qty: 1 }], discount: { kind: 'percent', value: 10001, reason: 'Invalid', label: '' } });
       assert.equal(invalid.status, 400);
+      // Seniors and PWDs by group share: 1 PWD and 2 seniors of 5 diners at 20%. Tax is added on top here (12%),
+      // so their 3/5 share is left out of it instead of having VAT divided out.
+      const ids = [{ type: 'PWD', id: 'PWD-1' }, { type: 'Senior', id: 'OSCA-1' }, { type: 'Senior', id: 'OSCA-2' }];
+      const group = { kind: 'group', label: 'PWD & Senior', diners: 5, pwd: 1, senior: 2, pwd_rate: 2000, senior_rate: 2000, vat_exempt: true, ids, reason: 'Group share' };
+      const grouped = await request('/api/orders', pos, { clientId: id(), items: [{ menuItemId: current.id, qty: 5 }], discount: group });
+      assert.equal(grouped.status, 201, JSON.stringify(grouped.data));
+      const sub = current.price_cents * 5, pwdShare = Math.round(sub / 5), seniorShare = Math.round(sub * 2 / 5);
+      assert.deepEqual([grouped.data.discount_cents, grouped.data.tax_cents], [Math.round(pwdShare * 0.2) + Math.round(seniorShare * 0.2), Math.round((sub - pwdShare - seniorShare) * 0.12)]);
+      // The VAT-inclusive rule (no tax on top): their share ÷ 1.12, then 20% off. ₱1,000 share → pays ₱714.29.
+      const inclusive = totals({ discount: { ...group, label: 'Senior', pwd: 0, senior: 1, ids: [ids[1]] }, submissions: [{ lines: [{ qty: 1, unit_price_cents: 500000 }] }] }, 0);
+      assert.equal(inclusive.discount_cents, 28571);
+      assert.equal(inclusive.total_cents, 400000 + 71429);
+      // Each senior and PWD needs an ID number, and there can't be more of them than diners.
+      for (const bad of [{ ...group, ids: ids.slice(1) }, { ...group, ids: [{ type: 'PWD', id: ' ' }, ...ids.slice(1)] }, { ...group, diners: 2 }, { ...group, label: 'PWD' }]) {
+        assert.equal((await request('/api/orders', pos, { clientId: id(), items: [{ menuItemId: current.id, qty: 1 }], discount: bad })).status, 400);
+      }
+      assert.equal((await request(`/api/orders/${grouped.data.id}/void`, pos, { reason: 'test' })).status, 200);
       // A failed legacy write must release its savepoint and leave the server usable.
       assert.equal((await request('/api/dining/state', owner)).status, 200);
     });
@@ -248,8 +285,9 @@ test('table lifecycle, offline conflicts, readiness, refunds, and business undo'
         const value = `inventory.ambiente.${Date.now() + 3600000}.${staffId}`;
         return `session=${value}.${crypto.createHmac('sha256', 'dining-tests').update(value).digest('base64url')}`;
       };
-      const stock = await request('/api/inventory/items', cookie(first), { name: 'Identity test', unit: 'pcs', quantity: 1, threshold: 0 });
-      assert.equal(stock.status, 201);
+      const item = (await request('/api/inventory/items', owner, { name: 'Identity test', unit: 'pcs', quantity: 1, threshold: 0 })).data;
+      const stock = await request(`/api/inventory/${item.id}/stock`, cookie(first), { kind: 'received', amount: 2 });
+      assert.equal(stock.status, 200);
       assert.equal((await request(`/api/dining/business-undo/${stock.data.undoId}`, cookie(second), {})).status, 403);
       assert.equal((await request(`/api/dining/business-undo/${stock.data.undoId}`, cookie(first), {})).status, 200);
     });

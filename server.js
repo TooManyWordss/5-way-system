@@ -10,16 +10,17 @@ import { __dirname, PORT, storeContext } from './server/core/config.js';
 import { readSession } from './server/auth/sessions.js';
 import { databases } from './server/core/db.js';
 import './server/core/init.js';
-import { app, httpServer, io } from './server/core/http.js';
+import { app, httpServer, io, SCREEN_ROLES, screenCounts } from './server/core/http.js';
 import './server/auth/routes.js';
+import './server/staff/codes.js';
 import './server/dining.js';
 import './server/passkeys/routes.js';
 import './server/staff/routes.js';
 import './server/menu/routes.js';
 import './server/inventory/routes.js';
+import './server/inventory/pieces.js';
 import './server/tables/routes.js';
 import './server/sales/routes.js';
-import './server/sales/bar.js';
 import './server/kitchen/routes.js';
 import './server/admin/routes.js';
 import './server/cloud/routes.js';
@@ -49,9 +50,19 @@ io.use((socket, next) => {
   socket.data.store = store;
   socket.data.role = session.role;
   socket.data.staffId = session.staff?.id ?? 0;
+  // The owner can open any screen (the general terminal shows them all). That screen then hears the same
+  // live updates as the real one, but isn't counted as a real one being open.
+  const screen = socket.handshake.auth?.screen;
+  if (session.role === 'admin' && SCREEN_ROLES.includes(screen) && screen !== 'admin') { socket.data.role = screen; socket.data.mirror = true; }
   next();
 });
-io.on('connection', (socket) => socket.join(`${socket.data.store}:${socket.data.role}`));
+// The owner's live panel hears whenever a screen opens or closes.
+io.on('connection', (socket) => {
+  const { store } = socket.data, tellOwner = () => io.to(`${store}:admin`).emit('screens.updated', screenCounts(store));
+  socket.join(`${store}:${socket.data.role}`);
+  tellOwner();
+  socket.on('disconnect', tellOwner);
+});
 
 // Close the database cleanly when stopped or restarted (npm run dev restarts on every edit),
 // so the next start never finds it locked.

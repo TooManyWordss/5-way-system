@@ -31,7 +31,7 @@ export const AMBIENTE_TABLES = () => [
 // Bump when the layout above changes: the tables of the previous built-in layout are replaced once by the new
 // drawing. They're switched off, not deleted, so past receipts keep their table; tables the owner added stay.
 const LAYOUT_VERSION = 'ambiente-2026-11-sketch';
-const PREVIOUS_LAYOUT = ['Balcony 1', 'Balcony 2', 'Couch', ...Array.from({ length: 16 }, (_, i) => `Table ${i + 1}`)];
+const PREVIOUS_LAYOUT = ['Balcony 1', 'Balcony 2', 'Balcony 3', 'Balcony 4', 'Couch', ...Array.from({ length: 16 }, (_, i) => `Table ${i + 1}`)];
 export function seedTables() {
   if (currentStore() === 'ambiente' && getSetting('tables_layout', '') !== LAYOUT_VERSION) {
     const insert = db.prepare('INSERT INTO floor_tables (name, seats, x, y, w, h, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');

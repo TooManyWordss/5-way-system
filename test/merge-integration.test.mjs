@@ -47,3 +47,36 @@ for (const format of ['floor', 'documents']) test(`existing ${format} table data
     assert.equal((await server.request('/api/dining/state', owner)).status, 200);
   } finally { await server.close(); }
 });
+
+test("the owner's sketch replaces the earlier built-in floor once; tables the owner added stay", async () => {
+  const server = await launch({ prepareData(dir) {
+    const db = new DatabaseSync(path.join(dir, 'data.db'));
+    db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO settings VALUES ('tables_seeded', '1'), ('tables_uniform', '1');
+      CREATE TABLE floor_tables (id INTEGER PRIMARY KEY, name TEXT NOT NULL, seats INTEGER NOT NULL DEFAULT 4, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
+      INSERT INTO floor_tables (name, seats, x, y, w, h, created_at) VALUES
+        ('Balcony 1', 4, 138, 160, 90, 50, '2026-10-18T00:00:00Z'), ('Balcony 3', 4, 138, 380, 90, 50, '2026-10-18T00:00:00Z'),
+        ('Couch', 6, 730, 137, 136, 56, '2026-10-18T00:00:00Z'), ('Table 12', 4, 1105, 620, 90, 50, '2026-10-18T00:00:00Z'),
+        ('Window bar', 2, 500, 500, 44, 44, '2026-10-18T00:00:00Z');`);
+    db.close();
+  } });
+  try {
+    const names = (await server.request('/api/tables', await server.login('admin'))).data.map(t => t.name);
+    for (const old of ['Balcony 1', 'Balcony 3', 'Couch', 'Table 12']) assert.ok(!names.includes(old), `${old} is switched off`);
+    assert.ok(names.includes('Window bar'), "the owner's own table stays");
+    for (const sketch of ['O-1', 'L-3', 'S-5', 'W-2', 'C-4', 'F-1']) assert.ok(names.includes(sketch), `${sketch} is on the floor`);
+    assert.equal(names.length, 25);
+  } finally { await server.close(); }
+});
+
+test('after an update the screens tell staff to restart the café server', async () => {
+  const index = path.resolve(import.meta.dirname, '..', 'dist', 'index.html');
+  const server = await launch(), before = (await import('node:fs')).statSync(index);
+  const { utimesSync } = await import('node:fs');
+  try {
+    assert.deepEqual((await server.request('/api/version')).data, { restartNeeded: false });
+    // New screens land on disk (the installer unpacked an update) while the old server keeps running.
+    utimesSync(index, before.atime, new Date(before.mtimeMs + 60_000));
+    assert.deepEqual((await server.request('/api/version')).data, { restartNeeded: true });
+  } finally { utimesSync(index, before.atime, before.mtime); await server.close(); }
+});

@@ -1,8 +1,15 @@
 // Shared by the server and offline POS. Money is always integer centavos.
+import { byWeight, weighedLine } from './weighed.js';
 export class DiningError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
 }
 const fail = (message, status = 400) => { throw new DiningError(message, status); };
+// Where an item is made: drinks (coffee, tea, frappes, chocolate, smoothies, juices, wine, beer, spirits and
+// cocktails) and cakes, desserts and pastries at the barista's counter; other food in the kitchen, unless it
+// needs no preparing (sends_to_kitchen 0). Older order lines without a station were all the kitchen's.
+const BARISTA = /frappe|coffee|tea|smoothie|chocolate|juice|drink|soda|shake|latte|milk|wine|whisk|beer|cocktail|spirit|liquor|vodka|rum|gin|tequila|shot|dessert|cake|pastr/i;
+export const prepStation = (item) => BARISTA.test(item?.category ?? '') ? 'barista' : Number(item?.sends_to_kitchen) ? 'kitchen' : null;
+export const lineStation = (line) => line?.station ?? 'kitchen';
 export const emptyDining = () => ({ tables: {}, visits: {}, counterOrders: {} });
 export const clone = (value) => structuredClone(value);
 export function text(value, label, max = 200, optional = false) {
@@ -19,22 +26,86 @@ export function timestamp(value) {
   return new Date(value).toISOString();
 }
 export const linesOf = (visit) => visit.submissions.flatMap(s => s.lines);
+
+// Philippine senior citizen (RA 9994) and PWD (RA 10754) discounts, by the group-share rule: when a group
+// shares the bill, each senior or PWD with an ID gets the discount on their equal share of it
+// (bill ÷ diners × how many of them). With `vat_exempt`, their share is first made VAT-exempt: prices
+// include 12% VAT, so it is divided by 1.12 before the rate comes off. Rates are basis points (2000 = 20%).
+export const VAT_RATE = 0.12;
+export const GROUP_LABELS = ['PWD', 'Senior', 'PWD & Senior'];
+export function groupShare(subtotal_cents, d, taxRate = 0) {
+  if (!GROUP_LABELS.includes(d.label)) fail('Choose PWD, Senior, or PWD & Senior');
+  const diners = integer(d.diners, 'number of diners', 1, 999);
+  const pwd = d.label === 'Senior' ? 0 : integer(d.pwd, 'number of PWDs', 1, 999);
+  const senior = d.label === 'PWD' ? 0 : integer(d.senior, 'number of seniors', 1, 999);
+  if (d.label === 'PWD' && d.senior) fail('A PWD discount has no seniors: choose PWD & Senior');
+  if (d.label === 'Senior' && d.pwd) fail('A senior discount has no PWDs: choose PWD & Senior');
+  if (pwd + senior > diners) fail('There are more seniors and PWDs than diners');
+  if (typeof d.vat_exempt !== 'boolean') fail('Choose whether their share is VAT-exempt');
+  // Each senior and PWD shows an ID; its number goes on the receipt.
+  if (!Array.isArray(d.ids) || d.ids.filter(i => i?.type === 'PWD').length !== pwd || d.ids.filter(i => i?.type === 'Senior').length !== senior || d.ids.length !== pwd + senior) fail('Enter the ID number of each senior and PWD');
+  d.ids.forEach(i => text(i.id, `${i.type} ID number`, 40));
+  // Prices already include VAT unless the store adds tax on top; then their share is simply left out of the tax.
+  const removeVat = d.vat_exempt && !taxRate;
+  const parts = [['PWD', pwd, d.pwd_rate], ['Senior', senior, d.senior_rate]].filter(([, n]) => n).map(([who, count, rate]) => {
+    const share = Math.round(subtotal_cents * count / diners), base = removeVat ? Math.round(share / (1 + VAT_RATE)) : share;
+    return { who, count, rate: integer(rate, `${who} discount rate`, 0, 10000), share, vat: share - base, discount: Math.round(base * rate / 10000) };
+  });
+  const sum = key => parts.reduce((n, p) => n + p[key], 0);
+  return { diners, parts, share_cents: sum('share'), vat_cents: sum('vat'), discount_cents: sum('vat') + sum('discount') };
+}
+// The discount as receipt lines: the VAT exemption and each group's discount, or the one manual discount.
+export function discountLines(subtotal_cents, discount, taxRate = 0) {
+  if (!discount) return [];
+  if (discount.kind !== 'group') return [{ label: `Discount${discount.label ? ` (${discount.label})` : ''}`, cents: totals({ discount, submissions: [{ lines: [{ qty: 1, unit_price_cents: subtotal_cents }] }] }, taxRate).discount_cents }];
+  const g = groupShare(subtotal_cents, discount, taxRate);
+  return [...(g.vat_cents ? [{ label: `VAT exempt (${g.parts.map(p => `${p.count} ${p.who}`).join(', ')} of ${g.diners})`, cents: g.vat_cents }] : []),
+    ...g.parts.map(p => ({ label: `${p.who} ${p.rate / 100}% (${p.count} of ${g.diners})`, cents: p.discount }))];
+}
+
 export function totals(visit, taxRate = 0) {
   const subtotal_cents = linesOf(visit).reduce((sum, line) => sum + line.qty * line.unit_price_cents, 0);
   integer(subtotal_cents, 'subtotal');
   const discount = visit.discount;
-  let discount_cents = 0;
+  let discount_cents = 0, taxable = null;
   if (discount) {
     text(discount.reason, 'discount reason');
-    if (!['', 'PWD', 'Senior'].includes(discount.label)) fail('Invalid discount label');
-    if (discount.kind === 'percent') discount_cents = Math.round(subtotal_cents * integer(discount.value, 'discount basis points', 0, 10000) / 10000);
-    else if (discount.kind === 'fixed') discount_cents = integer(discount.value, 'discount amount', 0, subtotal_cents);
-    else fail('Choose a percentage or fixed discount');
+    if (discount.kind === 'group') {
+      const g = groupShare(subtotal_cents, discount, taxRate);
+      discount_cents = g.discount_cents;
+      // Tax added on top isn't charged on a VAT-exempt share.
+      if (discount.vat_exempt) taxable = subtotal_cents - g.share_cents;
+    } else {
+      if (!['', 'PWD', 'Senior'].includes(discount.label)) fail('Invalid discount label');
+      if (discount.kind === 'percent') discount_cents = Math.round(subtotal_cents * integer(discount.value, 'discount basis points', 0, 10000) / 10000);
+      else if (discount.kind === 'fixed') discount_cents = integer(discount.value, 'discount amount', 0, subtotal_cents);
+      else fail('Choose a percentage or fixed discount');
+    }
   }
-  const tax_cents = Math.round((subtotal_cents - discount_cents) * taxRate);
+  const tax_cents = Math.round((taxable ?? subtotal_cents - discount_cents) * taxRate);
   const total_cents = subtotal_cents - discount_cents + tax_cents;
   integer(total_cents, 'total');
   return { subtotal_cents, discount_cents, tax_cents, total_cents };
+}
+// One bill for a table's orders, paid together at bill out. The discount and tax are worked out on the
+// whole bill, then shared across its orders by their subtotals, so the orders' own numbers add up to it.
+// A fixed discount is kept on each order as its part of the amount; other discounts apply to each as they are.
+// How the customer paid: by card, or in cash (anything else, including older records without a choice).
+export const paymentMethod = (value) => value === 'card' || value === 'qr' ? value : 'cash';
+export const paymentLabel = (method) => method === 'card' ? 'Card' : method === 'qr' ? 'QR / App' : 'Cash';
+// The number on the card slip or in the payment app, which every payment other than cash must have. Null if it isn't usable.
+export const paymentReference = (value) => { const ref = String(value ?? '').trim(); return /^[A-Za-z0-9][A-Za-z0-9 -]{3,39}$/.test(ref) ? ref : null; };
+export const NEEDS_REFERENCE = 'Enter the reference number from the card slip or payment app';
+export function tableBill(orders, discount, taxRate = 0) {
+  const bill = totals({ discount, submissions: orders.map(o => ({ lines: o.items })) }, taxRate);
+  let discountLeft = bill.discount_cents, taxLeft = bill.tax_cents;
+  const share = (cents, subtotal) => bill.subtotal_cents ? Math.round(cents * subtotal / bill.subtotal_cents) : 0;
+  return { ...bill, orders: orders.map((o, i) => {
+    const subtotal_cents = o.items.reduce((sum, line) => sum + line.qty * line.unit_price_cents, 0), last = i === orders.length - 1;
+    const discount_cents = last ? discountLeft : share(bill.discount_cents, subtotal_cents), tax_cents = last ? taxLeft : share(bill.tax_cents, subtotal_cents);
+    discountLeft -= discount_cents; taxLeft -= tax_cents;
+    return { id: o.id, subtotal_cents, discount_cents, tax_cents, total_cents: subtotal_cents - discount_cents + tax_cents, discount: discount?.kind === 'fixed' ? { ...discount, value: discount_cents } : discount };
+  }) };
 }
 export function ticketState(submission) {
   if (submission.cancelled_at) return 'cancelled';
@@ -65,15 +136,15 @@ export function applyDining(input, operation, context) {
   text(targetId, 'record ID', 100);
   if (Date.parse(at) > Date.now() + 300000) fail('Device time is in the future');
   if (type === 'counter.kitchen') {
-    allowed(role, ['kitchen']);
+    allowed(role, ['kitchen', 'barista']);
     const order = state.counterOrders?.[targetId];
     version(order, expectedVersion);
-    if (order.status !== 'paid' || order.visit_id || !['new', 'preparing', 'ready'].includes(order.kitchen_status)) fail('This ticket is no longer active', 409);
+    if (!['paid', 'open'].includes(order.status) || order.visit_id || !['new', 'preparing', 'ready'].includes(order.kitchen_status)) fail('This ticket is no longer active', 409);
     if (p.lineId != null) {
       const line = order.items.find(l => l.id === p.lineId && l.sends_to_kitchen);
       if (!line) fail('Kitchen line not found', 404);
       line.ready_qty = integer(p.ready_qty, 'ready quantity', 0, line.qty);
-    } else if (p.status === 'ready') order.items.forEach(l => { if (l.sends_to_kitchen) l.ready_qty = l.qty; });
+    } else if (p.status === 'ready') order.items.forEach(l => { if (l.sends_to_kitchen && (!p.station || lineStation(l) === p.station)) l.ready_qty = l.qty; });
     else if (p.status !== 'preparing') fail('Unknown kitchen status');
     order.kitchen_started_at ??= at;
     order.kitchen_status = order.items.filter(l => l.sends_to_kitchen).every(l => l.ready_qty === l.qty) ? 'ready' : 'preparing';
@@ -103,7 +174,7 @@ export function applyDining(input, operation, context) {
     } else fail('Unknown table action');
     return state;
   }
-  allowed(role, type.startsWith('kitchen.') ? ['kitchen'] : ['pos']);
+  allowed(role, type.startsWith('kitchen.') ? ['kitchen', 'barista'] : ['pos']);
   const visit = state.visits[targetId];
   version(visit, expectedVersion);
   const editable = () => { if (visit.status !== 'open') fail('This visit is no longer open', 409); };
@@ -123,8 +194,12 @@ export function applyDining(input, operation, context) {
       const item = context.menu.find(m => m.id === l.menu_item_id && m.active !== 0 && m.status !== 'pending' && m.status !== 'rejected');
       if (!item) fail('A selected menu item no longer exists', 409);
       if (item.unavailable_since ? item.unavailable_since <= at : item.available === 0) fail(`${item.name} is unavailable`, 409);
-      if (l.unit_price_cents !== item.price_cents || l.name !== item.name || Number(l.sends_to_kitchen) !== Number(item.sends_to_kitchen)) fail(`Menu details changed for ${item.name}. Review the current menu before retrying.`, 409);
-      return { id, menu_item_id: item.id, name: item.name, unit_price_cents: item.price_cents, sends_to_kitchen: Number(item.sends_to_kitchen), qty: integer(l.qty, 'quantity', 1, 99), ready_qty: 0, note: text(l.note, 'preparation note', 300, true), changes: [] };
+      // A steak sold by weight is named and priced by the weight the cashier entered.
+      const sold = byWeight(item) ? weighedLine(item, l.grams) : { name: item.name, unit_price_cents: item.price_cents, grams: null };
+      if (sold.error) fail(sold.error);
+      const station = prepStation(item);
+      if (l.unit_price_cents !== sold.unit_price_cents || l.name !== sold.name || Number(l.sends_to_kitchen) !== (station ? 1 : 0)) fail(`Menu details changed for ${item.name}. Review the current menu before retrying.`, 409);
+      return { id, menu_item_id: item.id, name: sold.name, unit_price_cents: sold.unit_price_cents, ...(sold.grams ? { grams: sold.grams } : {}), sends_to_kitchen: station ? 1 : 0, ...(station ? { station } : {}), qty: integer(l.qty, 'quantity', 1, 99), ready_qty: 0, note: text(l.note, 'preparation note', 300, true), changes: [] };
     });
     visit.submissions.push({ id: submissionId, submitted_at: at, started_at: null, ready_at: null, change_seq: 0, acknowledged_seq: 0, lines });
     if (!visit.first_order_at) visit.first_order_at = at;
@@ -150,12 +225,16 @@ export function applyDining(input, operation, context) {
     else if (type === 'kitchen.start') submission.started_at ??= at;
     else if (type === 'kitchen.ready') {
       submission.started_at ??= at;
-      submission.lines.forEach(l => { if (l.sends_to_kitchen) l.ready_qty = l.qty; });
-      submission.acknowledged_seq = submission.change_seq ?? 0;
+      // Each line remembers when its last piece became ready, so the till can say "ready" item by item.
+      // From the kitchen or the barista, "ready" covers that station's lines only.
+      submission.lines.forEach(l => { if (l.sends_to_kitchen && (!p.station || lineStation(l) === p.station)) { if (l.ready_qty < l.qty) l.ready_at = at; l.ready_qty = l.qty; } });
+      if (ticketState(submission) === 'ready') submission.acknowledged_seq = submission.change_seq ?? 0;
     } else if (type === 'kitchen.line') {
       const line = submission.lines.find(l => l.id === p.lineId && l.sends_to_kitchen && l.qty);
       if (!line) fail('Kitchen line not found', 404);
-      line.ready_qty = integer(p.ready_qty, 'ready quantity', 0, line.qty);
+      const readyQty = integer(p.ready_qty, 'ready quantity', 0, line.qty);
+      if (readyQty > line.ready_qty) line.ready_at = at; else if (!readyQty) line.ready_at = null;
+      line.ready_qty = readyQty;
       submission.started_at ??= at;
     } else fail('Unknown kitchen action');
     if (at < submission.submitted_at) fail('Kitchen time precedes order time');
@@ -182,10 +261,17 @@ export function applyDining(input, operation, context) {
     if (!linesOf(visit).some(l => l.qty > 0)) fail('Cannot settle an empty bill');
     if (!visit.bill_requested_at) fail('Request the bill before settlement');
     visit.bill = totals(visit, context.taxRate);
-    integer(p.cash_cents, 'cash tendered', visit.bill.total_cents);
+    // When cashiers have staff codes, the server checks the code and passes the cashier's name (or the problem).
+    if (p.code_problem) fail(`${p.code_problem}. Settle it again with the cashier’s staff code.`);
+    if (p.settled_by) visit.settled_by = text(p.settled_by, 'cashier', 40);
+    // Paid by card or QR: it covers the bill exactly, so there's no cash or change, but there is a reference number.
+    visit.payment_method = paymentMethod(p.payment_method);
+    if (visit.payment_method === 'cash') integer(p.cash_cents, 'cash tendered', visit.bill.total_cents);
+    else if (!paymentReference(p.payment_reference)) fail(NEEDS_REFERENCE);
     // Detect an offline bill that no longer matches the authoritative total.
     if (p.total_cents !== visit.bill.total_cents) fail('Bill total changed. Review the recorded cash and current bill.', 409);
-    visit.cash_cents = p.cash_cents; visit.change_cents = p.cash_cents - visit.bill.total_cents;
+    visit.cash_cents = visit.payment_method === 'cash' ? p.cash_cents : null; visit.change_cents = visit.payment_method === 'cash' ? p.cash_cents - visit.bill.total_cents : null;
+    visit.payment_reference = visit.payment_method === 'cash' ? null : paymentReference(p.payment_reference);
     visit.status = 'settled'; visit.settled_at = at;
   } else if (type === 'visit.cancel') {
     editable(); visit.cancel_reason = text(p.reason, 'cancellation reason'); visit.status = 'cancelled'; visit.cancelled_at = at;

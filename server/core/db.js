@@ -95,9 +95,14 @@ addMissingColumns('menu_items', {
   requested_at: 'TEXT',
   reviewed_at: 'TEXT',
   unavailable_since: 'TEXT', // set while staff have marked it unavailable (sold out); NULL = can be sold
+  per_grams: 'INTEGER', // sold by weight: the price buys this many grams (see weighed.js); NULL = by the piece
+  sizes: 'TEXT', // weight bands of a weighed item, e.g. "S<60,M<100,L"
+  description: 'TEXT', // the owner's own description of the dish; NULL = the menu's standard one
 });
 addMissingColumns('orders', {
-  status: "TEXT NOT NULL DEFAULT 'paid'", // paid | voided
+  status: "TEXT NOT NULL DEFAULT 'paid'", // paid | open (a table's order, paid at bill out) | voided
+  bill_id: 'TEXT', // orders paid together at a table's bill out share one
+  paid_at: 'TEXT', // when a table's order was paid (others are paid as they're rung up)
   cash_tendered_cents: 'INTEGER',
   change_cents: 'INTEGER',
   void_reason: 'TEXT',
@@ -229,6 +234,7 @@ db.exec(`
 
   -- What one of each menu item uses from stock, e.g. 1 Sweet Corn uses 1 pcs of Corn.
   -- Selling takes it out, editing a receipt adjusts it, voiding puts it back.
+  -- An amount of 0 means linked, amount not entered yet: selling takes nothing out.
   CREATE TABLE IF NOT EXISTS menu_recipes (
     menu_item_id      INTEGER NOT NULL REFERENCES menu_items(id),
     inventory_item_id INTEGER NOT NULL REFERENCES inventory_items(id),
@@ -236,8 +242,24 @@ db.exec(`
     PRIMARY KEY (menu_item_id, inventory_item_id)
   );
 `);
+// Stock is grouped like the kitchen's paper sheets. A portion is a ready-to-cook serving the kitchen
+// preps ahead (a marinated kebab, a pasta pack): selling a dish takes portions out, prepping one takes
+// its raw ingredients out. Ingredients and supplies are what's bought.
+addMissingColumns('inventory_items', { section: 'TEXT', kind: 'TEXT' }); // kind: ingredient | portion | supply
+db.exec(`
+  -- What prepping one portion uses, e.g. 1 Chicken Kebab portion uses 120 g chicken and 5 g garlic.
+  -- An amount of 0 means the ingredient is linked but its amount isn't entered yet: nothing comes out.
+  CREATE TABLE IF NOT EXISTS prep_recipes (
+    portion_id    INTEGER NOT NULL REFERENCES inventory_items(id),
+    ingredient_id INTEGER NOT NULL REFERENCES inventory_items(id),
+    qty           REAL    NOT NULL,
+    PRIMARY KEY (portion_id, ingredient_id)
+  );
+`);
 // The kitchen can mark single items ready while the rest of the ticket is still being made.
 addMissingColumns('order_items', { kitchen_ready_at: 'TEXT', kitchen_started_at: 'TEXT' }); // per item: cooking since / ready at
+addMissingColumns('order_items', { grams: 'INTEGER' }); // a weighed steak's weight; NULL = sold by the piece
+addMissingColumns('order_items', { station: 'TEXT' }); // where it's made: kitchen | barista (NULL on older lines = kitchen)
 
 db.exec(`
   -- The dining room. x, y, w, h place each table on the floor map (1280 × 720 drawing).
@@ -263,4 +285,13 @@ addMissingColumns('orders', {
   seated_at: 'TEXT',        // when the party sat down
   billed_out_at: 'TEXT',    // when they paid up and left; the table is free again
 });
+addMissingColumns('floor_tables', {
+  bill_requested_at: 'TEXT', // a waiter asked the cashier to bill the party out; cleared when they pay
+  bill_requested_by: 'TEXT',
+  bill_pay_by: 'TEXT',       // how the waiter says they'll pay: cash | card | qr (the cashier can still change it)
+});
+// Each staff member's own code, set by the owner: typed with each bill out, order or stock change, it says who did it.
+addMissingColumns('staff', { code_hash: 'TEXT' });
+addMissingColumns('orders', { billed_by_name: 'TEXT' }); // the cashier whose code billed the table out
+addMissingColumns('orders', { payment_reference: 'TEXT' }); // from the card slip or payment app; NULL for cash
 }

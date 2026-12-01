@@ -6,27 +6,14 @@ import { app, io } from '../core/http.js';
 import { makeSetupCode, ROLE_LABEL, setupCodes } from '../passkeys/routes.js';
 import { receiptLabel } from '../auth/sessions.js';
 import { localDate } from '../core/dates.js';
-import { storeBroadcast } from '../core/http.js';
-import { checkPin, orderPinsRequired, pinProblem, randomPin, setStaffPin } from './pins.js';
-import { requireRole } from '../auth/sessions.js';
-
-// The till checks a PIN as soon as it's typed, before queueing a tab order or payment (those are saved on the
-// device first and sent later). Wrong PINs count toward the lock and appear in the PIN history; the use
-// itself is recorded when the action reaches the server.
-const PIN_CHECKS = { 'tab-order': 'pos', 'tab-pay': 'pos' };
-app.post('/api/staff-pin/check', requireRole('pos'), (req, res) => {
-  const needed = PIN_CHECKS[req.body?.action];
-  if (!needed) return res.status(400).json({ error: 'Unknown action' });
-  const staff = checkPin(req, req.body?.pin, needed, req.body.action);
-  res.json({ name: staff.name });
-});
+import { codeTaken, isCode, lastUsers, setCode } from './codes.js';
 
 // ---------- Admin: staff and sign-in settings ----------
 
 app.get('/api/admin/security', (req, res) => {
   const staff = db
     .prepare(
-      `SELECT s.id, s.name, s.role, s.created_at, s.pin_hash IS NOT NULL AS has_pin, COUNT(p.id) AS passkeys, MAX(p.last_used_at) AS last_used_at
+      `SELECT s.id, s.name, s.role, s.created_at, s.code, s.starter_code, (s.code IS NOT NULL OR s.code_hash IS NOT NULL) AS has_code, COUNT(p.id) AS passkeys, MAX(p.last_used_at) AS last_used_at
          FROM staff s LEFT JOIN passkeys p ON p.staff_id = s.id
         WHERE s.active = 1 GROUP BY s.id ORDER BY s.role, s.name`
     )
@@ -34,32 +21,10 @@ app.get('/api/admin/security', (req, res) => {
   const passkeys = db
     .prepare('SELECT id, staff_id, role, device, created_at, last_used_at FROM passkeys ORDER BY created_at')
     .all();
-  res.json({ staff, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!secretFor(role)])),
-    orderPins: orderPinsRequired() });
+  res.json({ staff, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!secretFor(role)])), lastUsers: lastUsers() });
 });
 
-// Set or change someone's 4-digit PIN. Leave `pin` out to have one made up. It's shown to the owner once.
-app.post('/api/admin/staff/:id/pin', (req, res) => {
-  const staff = db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').get(Number(req.params.id));
-  if (!staff) return res.status(404).json({ error: 'Staff member not found' });
-  const pin = req.body?.pin ? String(req.body.pin).trim() : randomPin(staff.id);
-  const problem = pinProblem(pin, staff.id);
-  if (problem) return res.status(400).json({ error: problem });
-  setStaffPin(staff.id, pin);
-  logActivity(req, 'staff.pin', `${staff.pin_hash ? 'Changed' : 'Set'} ${staff.name}'s PIN`);
-  res.json({ name: staff.name, role: staff.role, pin });
-});
-
-// Whether sales, tab orders and bar orders need a staff PIN.
-app.post('/api/admin/order-pins', (req, res) => {
-  if (typeof req.body?.on !== 'boolean') return res.status(400).json({ error: 'on must be true or false' });
-  setSetting('order_pins', req.body.on ? '1' : '0');
-  logActivity(req, 'settings.changed', req.body.on ? 'Staff PINs are now needed for sales and orders' : 'Turned off staff PINs for sales and orders');
-  storeBroadcast(['pos', 'barista']).emit('menu.updated');
-  res.json({ orderPins: orderPinsRequired() });
-});
-
-// Every staff PIN use (and wrong PIN) on one day, newest first, with a summary per person.
+// Every staff code use (and wrong code) on one day, newest first, with a summary per person.
 app.get('/api/admin/pin-log', (req, res) => {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date ?? '')) ? String(req.query.date) : localDate();
   const entries = db.prepare(
@@ -68,8 +33,10 @@ app.get('/api/admin/pin-log', (req, res) => {
   ).all(date).map((l) => ({ ...l, receipt_label: l.receipt_no ? receiptLabel(l) : null }));
   const people = db.prepare(
     `SELECT staff_id, MAX(staff_name) AS name, MAX(staff_role) AS role,
-            SUM(result = 'ok' AND action = 'sign-in') AS sign_ins, SUM(result = 'ok' AND action IN ('sale', 'tab-pay')) AS sales,
-            SUM(result = 'ok' AND action = 'tab-order') AS tab_orders, SUM(result = 'ok' AND action = 'bar-order') AS bar_orders,
+            SUM(result = 'ok' AND action = 'sign-in') AS sign_ins,
+            SUM(result = 'ok' AND action IN ('ring up an order', 'bill out')) AS sales,
+            SUM(result = 'ok' AND action IN ('send an order', 'ask for the bill')) AS orders_sent,
+            SUM(result = 'ok' AND action = 'change stock') AS stock,
             SUM(result = 'denied') AS denied, MIN(at) AS first_at, MAX(at) AS last_at
        FROM pin_log WHERE business_date = ? AND staff_id IS NOT NULL GROUP BY staff_id ORDER BY name`
   ).all(date);
@@ -81,21 +48,52 @@ app.post('/api/admin/staff', (req, res) => {
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
   const role = req.body?.role;
   if (!name || name.length > 40) return res.status(400).json({ error: 'Name must be 1–40 characters' });
-  if (!['pos', 'barista', 'kitchen', 'inventory'].includes(role)) return res.status(400).json({ error: 'Choose cashier, barista, kitchen or inventory' });
+  if (!['pos', 'barista', 'kitchen', 'inventory'].includes(role)) return res.status(400).json({ error: 'Choose cashier, waiter, kitchen or inventory' });
+  const code = req.body?.code || null;
+  if (code && !isCode(code)) return res.status(400).json({ error: 'A staff code is 4 to 6 digits' });
+  if (code && codeTaken(code)) return res.status(400).json({ error: 'Someone already has that code. Choose another.' });
   if (db.prepare('SELECT 1 FROM staff WHERE lower(name) = lower(?) AND active = 1').get(name)) {
     return res.status(400).json({ error: `${name} is already on the staff list` });
   }
   const id = Number(db.prepare('INSERT INTO staff (name, role, created_at) VALUES (?, ?, ?)').run(name, role, new Date().toISOString()).lastInsertRowid);
-  const pin = randomPin(id); // everyone starts with a PIN; the owner can change it
-  setStaffPin(id, pin);
+  if (code) setCode(id, code);
   logActivity(req, 'staff.added', `Added ${name} (${ROLE_LABEL[role]})`);
-  res.status(201).json({ id, name, role, pin, ...makeSetupCode(id) });
+  res.status(201).json({ id, name, role, code: code ?? null, ...makeSetupCode(id) });
+});
+
+// The owner renames someone or moves them to another position. Their code stays unless changed separately;
+// a code only ever opens what its owner's current position allows (a kitchen code opens nothing).
+app.patch('/api/admin/staff/:id', (req, res) => {
+  const staff = db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').get(Number(req.params.id));
+  if (!staff) return res.status(404).json({ error: 'Staff member not found' });
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : staff.name;
+  const role = req.body?.role ?? staff.role;
+  if (!name || name.length > 40) return res.status(400).json({ error: 'Name must be 1–40 characters' });
+  if (!['pos', 'barista', 'kitchen', 'inventory'].includes(role)) return res.status(400).json({ error: 'Choose cashier, waiter, kitchen or inventory' });
+  if (db.prepare('SELECT 1 FROM staff WHERE lower(name) = lower(?) AND active = 1 AND id != ?').get(name, staff.id)) {
+    return res.status(400).json({ error: `${name} is already on the staff list` });
+  }
+  db.prepare('UPDATE staff SET name = ?, role = ? WHERE id = ?').run(name, role, staff.id);
+  if (name !== staff.name || role !== staff.role) logActivity(req, 'staff.edited', `${staff.name} (${ROLE_LABEL[staff.role]}) → ${name} (${ROLE_LABEL[role]})`);
+  res.json({ id: staff.id, name, role });
 });
 
 app.post('/api/admin/staff/:id/code', (req, res) => {
   const staff = db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').get(Number(req.params.id));
   if (!staff) return res.status(404).json({ error: 'Staff member not found' });
   res.json({ name: staff.name, ...makeSetupCode(staff.id) });
+});
+
+// The owner sets (or clears, with an empty code) a person's staff code. Codes are unique, and the owner can see them.
+app.post('/api/admin/staff/:id/staff-code', (req, res) => {
+  const staff = db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').get(Number(req.params.id));
+  if (!staff) return res.status(404).json({ error: 'Staff member not found' });
+  const code = req.body?.code || null;
+  if (code && !isCode(code)) return res.status(400).json({ error: 'A staff code is 4 to 6 digits' });
+  if (code && codeTaken(code, staff.id)) return res.status(400).json({ error: 'Someone already has that code. Choose another.' });
+  setCode(staff.id, code);
+  logActivity(req, 'staff.code', `${code ? 'Set' : 'Cleared'} ${staff.name}'s staff code`);
+  res.json({ ok: true, has_code: !!code, code });
 });
 
 // Removing someone signs them out everywhere straight away and deletes their passkeys.
