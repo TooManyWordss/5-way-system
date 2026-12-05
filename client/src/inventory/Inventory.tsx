@@ -30,9 +30,10 @@ export function Inventory() {
 // The stock list and each item's edit window: on the inspector's screen, and on the till behind the cashier's
 // code. `staffCode` is the code the till already checked; every change is signed with it. On the inspector's
 // screen each change asks for the inspector's code instead (once inspectors have codes).
-export function StockBoard({ notify, refresh, staffCode }: { notify: (message: string) => void; refresh?: number; staffCode?: string }) {
+// `codeAlways` (the till): every change asks for a staff code, even before anyone on that screen has one.
+export function StockBoard({ notify, refresh, staffCode, codeAlways = false }: { notify: (message: string) => void; refresh?: number; staffCode?: string; codeAlways?: boolean }) {
   const [items,setItems]=useState<InventoryItem[]>([]),[query,setQuery]=useState(''),[editing,setEditing]=useState<InventoryItem|null>(null);
-  const needCode=useCodeRequired()&&staffCode===undefined,[code,setCode]=useState(''),signed=staffCode!==undefined?{staffCode}:needCode?{staffCode:code}:{};
+  const codeRequired=useCodeRequired(),needCode=(codeRequired||codeAlways)&&staffCode===undefined,[code,setCode]=useState(''),signed=staffCode!==undefined?{staffCode}:needCode?{staffCode:code}:{};
   const load=useCallback(()=>api<InventoryItem[]>('/api/inventory').then(setItems).catch(()=>{}),[]);useEffect(()=>{window.addEventListener('dining.business',load);return()=>window.removeEventListener('dining.business',load);},[load]);useEffect(()=>{void load();},[load,refresh]);
   const shown=bySheet(items.filter(i=>`${i.name} ${i.section??''}`.toLowerCase().includes(query.toLowerCase())));
   // The inspector records a count, delivery, prep or use, and/or changes the level the item is reordered at

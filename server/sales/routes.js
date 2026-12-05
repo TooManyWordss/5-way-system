@@ -96,7 +96,9 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
     if (cashTenderedCents < total) return res.status(400).json({ error: 'Cash received is less than the total' });
     tendered = cashTenderedCents;
   }
-  const kitchenStatus = lines.some((l) => l.station) ? 'new' : 'none';
+  // A waiter's order waits for the cashier's approval: held, not billed and not sent to the kitchen until approved.
+  const held = req.role === 'barista';
+  const kitchenStatus = held ? 'held' : lines.some((l) => l.station) ? 'new' : 'none';
 
   // Dine-in: which table, how many, and when they sat down. No table = takeout / counter.
   let table = null, guests = null, customerTag = null, seatedAt = null;
@@ -131,7 +133,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
         )
         .run(clientId, station, next, rungUpAt, payLater ? 'cash' : paidBy, reference, subtotal, tax, total, kitchenStatus, tendered,
           tendered === null ? null : tendered - total, req.staff?.id ?? null, req.staff?.name ?? null,
-          table?.id ?? null, table?.name ?? null, guests, customerTag, seatedAt, bill.discount_cents, JSON.stringify(discount), payLater ? 'open' : 'paid')
+          table?.id ?? null, table?.name ?? null, guests, customerTag, seatedAt, bill.discount_cents, JSON.stringify(discount), held ? 'held' : payLater ? 'open' : 'paid')
         .lastInsertRowid
     );
     const insertItem = db.prepare(
@@ -155,12 +157,13 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const order = loadOrder(orderId);
   // For the PIN history line of the staff code that confirmed it (see server/staff/codes.js).
   res.locals.codeOrderId = order.id;
-  res.locals.codeDetail = `${payLater ? `Sent to ${order.table_name ?? 'a table'}` : `Order #${order.receipt_label}`} · ${money(order.total_cents)}`;
+  res.locals.codeDetail = `${held ? `Sent to the cashier for approval · ${order.table_name ?? 'a table'}` : payLater ? `Sent to ${order.table_name ?? 'a table'}` : `Order #${order.receipt_label}`} · ${money(order.total_cents)}`;
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.created', order);
   if (order.table_id) announceTables();
   notifyOwnerOverview();
   res.status(201).json(order);
-  if (req.role === 'barista') void printWaiterSlips(order).catch(() => {});
+  // The cashier sees it in Requests; its slips and the cashier's copy print when it's approved.
+  if (held) storeBroadcast(['pos', 'barista', 'admin']).emit('requests.updated');
 });
 
 // Cashiers and baristas may change or void today's receipts from their own till; the owner may change any.
@@ -331,11 +334,16 @@ app.post('/api/orders/:id/void', requireRole(...SELLERS), (req, res) => {
   const order = loadOrder(Number(req.params.id));
   const problem = changeProblem(order, req);
   if (problem) return res.status(problem[0]).json({ error: problem[1] });
-
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
   if (!reason || reason.length > 200) return res.status(400).json({ error: 'Give a reason for voiding (up to 200 characters)' });
+  res.json(voidOrder(req, order, reason));
+});
 
-  const kitchenStatus = ['new', 'preparing'].includes(order.kitchen_status) ? 'cancelled' : order.kitchen_status;
+// Cancels a whole order: it stays on record, marked voided, and no longer counts as a sale; its stock and steak
+// pieces go back. Stations that were making something from it print ORDER CANCELLED (not for a waiter's order
+// the cashier rejected, which never reached them).
+export function voidOrder(req, order, reason, { stations = true } = {}) {
+  const kitchenStatus = ['new', 'preparing'].includes(order.kitchen_status) ? 'cancelled' : order.kitchen_status === 'held' ? 'none' : order.kitchen_status;
   const returned = new Map();
   for (const i of order.items) returned.set(i.menu_item_id, (returned.get(i.menu_item_id) ?? 0) - i.qty);
   let announceStockChanges;
@@ -353,16 +361,14 @@ app.post('/api/orders/:id/void', requireRole(...SELLERS), (req, res) => {
     throw err;
   }
   announceStockChanges();
-
-  // A voided order: every station still making something from it prints an ORDER CANCELLED slip.
   const cancelled = order.items.filter((i) => i.sends_to_kitchen !== 0 && i.qty > 0).map((i) => ({ name: i.name, station: i.station ?? 'kitchen', qty: i.qty }));
-  if (cancelled.length) void printCancelled(order, cancelled).catch(() => {});
+  if (stations && cancelled.length) void printCancelled(order, cancelled).catch(() => {});
   const updated = loadOrder(order.id);
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.updated', updated);
   if (updated.table_id) announceTables();
   notifyOwnerOverview();
-  res.json(updated);
-});
+  return updated;
+}
 
 // ---------- Cashier and barista: today only, their own till ----------
 

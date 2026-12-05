@@ -1,3 +1,4 @@
+import { HAS_ROLE, rolesOf } from '../staff/roles.js';
 import crypto from 'node:crypto';
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server';
 import { currentStore, storePath, STORES } from '../core/config.js';
@@ -74,7 +75,7 @@ app.get('/api/login-options', (req, res) => {
     )
     .get(role);
   // Staff with their own PIN can always use the PIN box, even when the shared screen PIN is off.
-  const staffPins = role !== 'admin' && !!db.prepare('SELECT 1 FROM staff WHERE role = ? AND active = 1 AND (code IS NOT NULL OR code_hash IS NOT NULL)').get(role);
+  const staffPins = role !== 'admin' && !!db.prepare(`SELECT 1 FROM staff WHERE ${HAS_ROLE} AND active = 1 AND (code IS NOT NULL OR code_hash IS NOT NULL)`).get(role);
   res.json({ pin: (pinAllowed(role) && !!secretFor(role)) || staffPins, passkeys: n > 0 });
 });
 
@@ -172,9 +173,11 @@ app.post('/api/passkeys/login', async (req, res) => {
 
   const passkey = db.prepare('SELECT * FROM passkeys WHERE id = ?').get(String(response?.id ?? ''));
   if (!passkey) return res.status(401).json({ error: 'This fingerprint / Face ID sign-in was removed. Ask the owner to set it up again.' });
-  const staff = passkey.staff_id ? db.prepare('SELECT id, name, role FROM staff WHERE id = ? AND active = 1').get(passkey.staff_id) : null;
+  const staff = passkey.staff_id ? db.prepare('SELECT id, name, role, roles FROM staff WHERE id = ? AND active = 1').get(passkey.staff_id) : null;
   if (passkey.staff_id && !staff) return res.status(401).json({ error: 'This staff member was removed.' });
-  if (!can(passkey.role, wanted)) {
+  // A person's Face ID opens every screen the owner gave them; the owner's opens everything.
+  const allowed = staff ? rolesOf(staff).includes(wanted) : can(passkey.role, wanted);
+  if (!allowed) {
     return res.status(403).json({ error: `${staff?.name ?? 'This person'} can't open the ${ROLE_LABEL[wanted] === 'Owner' ? 'admin panel' : ROLE_LABEL[wanted].toLowerCase() + ' screen'}.` });
   }
 
@@ -197,6 +200,6 @@ app.post('/api/passkeys/login', async (req, res) => {
   db.prepare('UPDATE passkeys SET counter = ?, last_used_at = ? WHERE id = ?')
     .run(verification.authenticationInfo.newCounter, new Date().toISOString(), passkey.id);
   if (staff) logActivity({ role: staff.role, staff }, 'signed.in', `${staff.name} signed in`);
-  startSession(req, res, passkey.role, staff?.id ?? 0);
+  startSession(req, res, staff ? wanted : passkey.role, staff?.id ?? 0);
   res.json({ home: storePath(req, `/${wanted}`), name: staff?.name ?? 'Owner' });
 });

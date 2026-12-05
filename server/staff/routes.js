@@ -5,6 +5,7 @@ import { logActivity } from '../sales/orders.js';
 import { app, io } from '../core/http.js';
 import { makeSetupCode, ROLE_LABEL, setupCodes } from '../passkeys/routes.js';
 import { receiptLabel } from '../auth/sessions.js';
+import { CAPS, limitsOf, readLimits, readRoles, rolesOf, saveLimits, saveRoles } from './roles.js';
 import { localDate } from '../core/dates.js';
 import { codeTaken, isCode, lastUsers, setCode } from './codes.js';
 
@@ -13,7 +14,7 @@ import { codeTaken, isCode, lastUsers, setCode } from './codes.js';
 app.get('/api/admin/security', (req, res) => {
   const staff = db
     .prepare(
-      `SELECT s.id, s.name, s.role, s.created_at, s.code, s.starter_code, (s.code IS NOT NULL OR s.code_hash IS NOT NULL) AS has_code, COUNT(p.id) AS passkeys, MAX(p.last_used_at) AS last_used_at
+      `SELECT s.id, s.name, s.role, s.roles, s.limits, s.created_at, s.code, s.starter_code, (s.code IS NOT NULL OR s.code_hash IS NOT NULL) AS has_code, COUNT(p.id) AS passkeys, MAX(p.last_used_at) AS last_used_at
          FROM staff s LEFT JOIN passkeys p ON p.staff_id = s.id
         WHERE s.active = 1 GROUP BY s.id ORDER BY s.role, s.name`
     )
@@ -21,7 +22,7 @@ app.get('/api/admin/security', (req, res) => {
   const passkeys = db
     .prepare('SELECT id, staff_id, role, device, created_at, last_used_at FROM passkeys ORDER BY created_at')
     .all();
-  res.json({ staff, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!secretFor(role)])), lastUsers: lastUsers() });
+  res.json({ staff: staff.map((m) => ({ ...m, roles: rolesOf(m), limits: limitsOf(m) })), caps: CAPS, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!secretFor(role)])), lastUsers: lastUsers() });
 });
 
 // Every staff code use (and wrong code) on one day, newest first, with a summary per person.
@@ -46,9 +47,11 @@ app.get('/api/admin/pin-log', (req, res) => {
 
 app.post('/api/admin/staff', (req, res) => {
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-  const role = req.body?.role;
   if (!name || name.length > 40) return res.status(400).json({ error: 'Name must be 1–40 characters' });
-  if (!['pos', 'barista', 'kitchen', 'inventory'].includes(role)) return res.status(400).json({ error: 'Choose cashier, waiter, kitchen or inventory' });
+  // One screen or several (a cashier who also waits tables), and anything they may not do.
+  const picked = readRoles(req.body?.roles ?? req.body?.role), limited = readLimits(req.body?.limits);
+  if (picked.error || limited.error) return res.status(400).json({ error: picked.error ?? limited.error });
+  const role = picked.roles[0];
   const code = req.body?.code || null;
   if (code && !isCode(code)) return res.status(400).json({ error: 'A staff code is 4 to 6 digits' });
   if (code && codeTaken(code)) return res.status(400).json({ error: 'Someone already has that code. Choose another.' });
@@ -57,8 +60,9 @@ app.post('/api/admin/staff', (req, res) => {
   }
   const id = Number(db.prepare('INSERT INTO staff (name, role, created_at) VALUES (?, ?, ?)').run(name, role, new Date().toISOString()).lastInsertRowid);
   if (code) setCode(id, code);
-  logActivity(req, 'staff.added', `Added ${name} (${ROLE_LABEL[role]})`);
-  res.status(201).json({ id, name, role, code: code ?? null, ...makeSetupCode(id) });
+  saveRoles(id, picked.roles); saveLimits(id, limited.limits);
+  logActivity(req, 'staff.added', `Added ${name} (${picked.roles.map((r) => ROLE_LABEL[r]).join(' & ')})`);
+  res.status(201).json({ id, name, role, roles: picked.roles, limits: limited.limits, code: code ?? null, ...makeSetupCode(id) });
 });
 
 // The owner renames someone or moves them to another position. Their code stays unless changed separately;
@@ -67,15 +71,19 @@ app.patch('/api/admin/staff/:id', (req, res) => {
   const staff = db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').get(Number(req.params.id));
   if (!staff) return res.status(404).json({ error: 'Staff member not found' });
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : staff.name;
-  const role = req.body?.role ?? staff.role;
   if (!name || name.length > 40) return res.status(400).json({ error: 'Name must be 1–40 characters' });
-  if (!['pos', 'barista', 'kitchen', 'inventory'].includes(role)) return res.status(400).json({ error: 'Choose cashier, waiter, kitchen or inventory' });
+  const picked = readRoles(req.body?.roles ?? req.body?.role ?? rolesOf(staff)), limited = readLimits(req.body?.limits ?? limitsOf(staff));
+  if (picked.error || limited.error) return res.status(400).json({ error: picked.error ?? limited.error });
+  const role = picked.roles[0], before = rolesOf(staff);
   if (db.prepare('SELECT 1 FROM staff WHERE lower(name) = lower(?) AND active = 1 AND id != ?').get(name, staff.id)) {
     return res.status(400).json({ error: `${name} is already on the staff list` });
   }
-  db.prepare('UPDATE staff SET name = ?, role = ? WHERE id = ?').run(name, role, staff.id);
-  if (name !== staff.name || role !== staff.role) logActivity(req, 'staff.edited', `${staff.name} (${ROLE_LABEL[staff.role]}) → ${name} (${ROLE_LABEL[role]})`);
-  res.json({ id: staff.id, name, role });
+  db.prepare('UPDATE staff SET name = ? WHERE id = ?').run(name, staff.id);
+  saveRoles(staff.id, picked.roles); saveLimits(staff.id, limited.limits);
+  const was = `${staff.name} (${before.map((r) => ROLE_LABEL[r]).join(' & ')})`, now = `${name} (${picked.roles.map((r) => ROLE_LABEL[r]).join(' & ')})`;
+  if (was !== now) logActivity(req, 'staff.edited', `${was} → ${now}`);
+  if (JSON.stringify(limitsOf(staff)) !== JSON.stringify(limited.limits)) logActivity(req, 'staff.edited', `${name} may not: ${limited.limits.map((c) => CAPS[c]).join(', ') || 'no limits'}`);
+  res.json({ id: staff.id, name, role, roles: picked.roles, limits: limited.limits });
 });
 
 app.post('/api/admin/staff/:id/code', (req, res) => {

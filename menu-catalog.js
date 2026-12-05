@@ -65,6 +65,7 @@ Cold Chocolate|209,229
 Indulgent Cupid|239,279`],
   ['Beef / Chicken', '', `
 Spicy Chicken Kebab|399
+Beef Kebab|399
 Chicken Adobo-sal (Adobo - Inasal)|419
 Cheesy Crispy Fried Chicken|429
 Spicy Chicken Wings|429

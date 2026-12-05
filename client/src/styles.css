@@ -625,3 +625,23 @@ body.kb-open .dialog-backdrop{bottom:var(--kb-h)}body.kb-open .toast{bottom:calc
 .piece-weights label{display:grid;gap:4px;font-size:.85rem;color:var(--muted)}
 .piece-list{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:0}
 .piece-list li{display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--border);border-radius:999px;background:var(--surface-2);font-size:.9rem}
+
+/* ---------- Moving a party to another table ---------- */
+.move-table{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin:6px 0}
+.move-table label{display:grid;gap:4px;font-size:.85rem;color:var(--muted);flex:1;min-width:180px}
+.move-table select{min-height:42px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);padding:6px 10px;font:inherit}
+
+/* ---------- Waiter requests for the cashier ---------- */
+.requests-view{display:grid;gap:12px;align-content:start;padding:12px 20px 20px;overflow:auto}
+.request-card{border-left:4px solid var(--warn)}
+.request-card .rc-foot{flex-wrap:wrap}
+
+/* ---------- Admin: each person's screens and what they may do ---------- */
+.access-boxes{display:grid;gap:6px;border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin:0}
+.access-boxes legend{font-weight:800;color:var(--muted);font-size:.85rem;padding:0 4px}
+.staff-limits{font-size:.78rem;color:var(--warn);white-space:normal}
+.stock-note{margin:8px 20px 0}
+.pos-shell[data-view=requests]{grid-template-columns:1fr}
+.pos-shell[data-view=requests] .pos-cart{display:none}
+.pos-shell[data-view=stock]{grid-template-columns:1fr}
+.pos-shell[data-view=stock] .pos-cart{display:none}

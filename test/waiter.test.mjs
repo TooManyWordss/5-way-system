@@ -20,13 +20,18 @@ test('the waiter sends table orders and asks for the bill; only the cashier take
     assert.equal((await request('/api/orders', waiter, { clientId: crypto.randomUUID(), items, cashTenderedCents: 1_000_000 })).status, 403, 'no counter sales');
     const first = await request('/api/orders', waiter, { clientId: crypto.randomUUID(), payLater: true, table: { tableId: table.id, guests: 3 }, items });
     assert.equal(first.status, 201);
-    assert.deepEqual([first.data.station, first.data.status, first.data.table_name], ['cashier', 'open', table.name], 'the cashier’s order, on the table’s bill');
+    assert.deepEqual([first.data.station, first.data.status, first.data.table_name], ['cashier', 'held', table.name], 'waiting for the cashier’s approval');
+    assert.equal((await request(`/api/tables/${table.id}/bill`, pos)).data.orders.length, 0, 'not on the bill until approved');
+    // The cashier approves it: now it's on the table's bill and goes to the stations.
+    const approved = await request(`/api/requests/order/${first.data.id}/approve`, pos, {});
+    assert.deepEqual([approved.status, approved.data.status], [200, 'open'], 'the cashier’s order, on the table’s bill');
     assert.deepEqual((await unprinted).preps, ['barista', 'kitchen']);
 
     // With the till open (and no kitchen screen), the till prints the drink slip and the kitchen slip.
     const till = await socket(pos), handed = [];
     till.on('slips.takeover', (data, answer) => { handed.push(data); answer({ ok: true }); });
-    await request('/api/orders', waiter, { clientId: crypto.randomUUID(), payLater: true, table: { tableId: table.id, guests: 3 }, items });
+    const second = await request('/api/orders', waiter, { clientId: crypto.randomUUID(), payLater: true, table: { tableId: table.id, guests: 3 }, items });
+    await request(`/api/requests/order/${second.data.id}/approve`, pos, {});
     for (let i = 0; i < 50 && !handed.length; i++) await new Promise((r) => setTimeout(r, 100));
     assert.deepEqual(handed[0].slips.map((s) => [s.prep, s.table_name, s.items.map((i) => `${i.qty} ${i.name}${i.note ? ` (${i.note})` : ''}`)]),
       [['barista', table.name, [`1 ${drink.name} (oat milk)`]], ['kitchen', table.name, [`2 ${food.name}`]]]);

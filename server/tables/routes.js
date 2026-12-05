@@ -16,7 +16,7 @@ export function openTableOrders(tableId = null) {
   const [from] = dayRange();
   return db.prepare(
     `SELECT * FROM orders WHERE table_id IS NOT NULL AND billed_out_at IS NULL
-       AND (status = 'open' OR (status = 'paid' AND created_at >= ?))
+       AND (status IN ('open', 'held') OR (status = 'paid' AND created_at >= ?))
        ${tableId ? 'AND table_id = ?' : ''} ORDER BY created_at, id`
   ).all(...(tableId ? [from, tableId] : [from]));
 }
@@ -28,6 +28,8 @@ export function diningTables() {
     const party = open.get(o.table_id) ?? { seated_at: o.seated_at ?? o.created_at, guests: 0, customer_tag: null, total_cents: 0, unpaid_cents: 0, receipts: [], orders: [] };
     party.guests = Math.max(party.guests, o.guests ?? 0);
     party.customer_tag = party.customer_tag ?? o.customer_tag;
+    // A waiter's order waiting for the cashier's approval keeps the table taken, but isn't on the bill yet.
+    if (o.status === 'held') { party.awaiting = (party.awaiting ?? 0) + 1; open.set(o.table_id, party); continue; }
     party.total_cents += o.total_cents;
     if (o.status === 'open') party.unpaid_cents += o.total_cents;
     party.receipts.push({ id: o.id, label: receiptLabel(o), total_cents: o.total_cents, created_at: o.created_at, paid: o.status === 'paid' });
@@ -90,6 +92,7 @@ app.post('/api/tables/:id/bill-out', requireRole('pos'), (req, res) => {
   if (!table) return res.status(404).json({ error: 'Table not found' });
   const open = openTableOrders(table.id);
   if (!open.length) return res.status(409).json({ error: `${table.name} is already free` });
+  if (open.some((o) => o.status === 'held')) return res.status(409).json({ error: `${table.name} has a waiter’s order waiting for approval. Approve or reject it first.` });
   const unpaid = open.filter((o) => o.status === 'open');
   if (unpaid.length) return res.status(409).json({ error: `${table.name} still owes ${money(unpaid.reduce((n, o) => n + o.total_cents, 0))}. Take their payment first.` });
   const now = new Date().toISOString();

@@ -56,6 +56,15 @@ Each feature has its own folder, on the screen side (`client/src/`) and the serv
 | Kitchen display | `/kitchen` | `KITCHEN_PIN` |
 | Admin panel | `/admin` | `ADMIN_PASSWORD` (also opens the other two) |
 
+## Who can do what, waiter approvals and moving tables
+
+- **Screens per person (Admin → Staff & access → Edit):** tick every screen a person may open — for example **POS and Waiter** for a cashier who also waits tables. Their one code opens each ticked screen and nothing else.
+- **Allowed to:** untick anything one person shouldn't do even on their own screens: take and send orders, bill out and take payment, ask for the bill, change stock, move a party to another table, approve waiter requests. Their code is refused for it, and the refusal is in the PIN history.
+- **Waiter requests:** a waiter's order (and a request to move a party) goes to the cashier's **Requests** tab first. Nothing is billed or sent to the kitchen until the cashier approves it with their code; rejecting an order puts its stock back and frees the table.
+- **Moving a party:** tap the occupied table → **Move this party to** → a free table. The cashier's move happens at once; a waiter's waits for the cashier.
+- **Inventory at the till:** one tap on **Inventory** opens the same stock board as the Inventory screen (steak pieces included); each change asks for the staff code.
+- **Kitchen ring:** the kitchen screen rings loudly (twice) for every new ticket, including a waiter's order once the cashier approves it. Tap **Start** once after opening the screen so the tablet allows sound.
+
 ## Staff codes and the PIN history
 
 Each person has **one staff code** (4–6 digits), set by the owner in **Admin → Staff & access**, where the owner can also **see** every code. The first roster is loaded with starter codes; change them there.

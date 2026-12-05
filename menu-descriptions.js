@@ -97,6 +97,7 @@ Indulgent Cupid|A house special in the chocolate-drink category. Its name does n
 `],
   ['Beef / Chicken', `
 Spicy Chicken Kebab|A spicy chicken dish in the kebab style, commonly made with seasoned chicken cooked on skewers. Expect savory seasoning and heat; the marinade, cut, accompaniments and exact cooking method need house confirmation.
+Beef Kebab|A beef dish in the kebab style, commonly made with seasoned beef cooked on skewers. Expect savory, grilled flavor; the marinade, cut, accompaniments and exact cooking method need house confirmation.
 Chicken Adobo-sal (Adobo - Inasal)|A house chicken dish named as a combination of adobo and inasal. Adobo traditionally brings vinegar-and-garlic savory flavors, while inasal is associated with marinated grilled chicken.|Confirm how the café combines the two preparations and which sides are included.|inasal
 Cheesy Crispy Fried Chicken|Fried chicken with a crisp exterior and a cheese component. The name establishes the crunchy chicken and cheese theme, but not the cut, cheese sauce, portion or accompanying sides.
 Spicy Chicken Wings|Chicken wings prepared with spicy seasoning or sauce. Expect savory chicken with a hot flavor profile; the sauce style, heat level, piece count and cooking method are not specified.

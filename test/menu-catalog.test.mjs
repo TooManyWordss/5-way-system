@@ -13,7 +13,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 test('supplied menu has complete, distinct sellable options', () => {
   assert.equal(new Set(menuCatalog.map((item) => item.category)).size, 19);
-  assert.equal(menuCatalog.length, 218);
+  assert.equal(menuCatalog.length, 219);
   assert.equal(new Set(menuCatalog.map((item) => `${item.category}|${item.name}`)).size, menuCatalog.length);
   assert(menuCatalog.every((item) => item.name.length <= 60 && item.category.length <= 30 && item.priceCents > 0));
   assert.deepEqual((({ priceCents, perGrams, sizes }) => ({ priceCents, perGrams, sizes }))(menuCatalog.find((item) => item.name === 'Japanese Kobe A5 Wagyu Steak')), { priceCents: 2000, perGrams: 1, sizes: 'S<60,M<100,L' });

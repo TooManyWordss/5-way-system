@@ -192,3 +192,47 @@ export function seedInventory() {
     throw error;
   }
 }
+
+// From the kitchen's paper sheets of Dec 5, 2026: the rows written in by hand become stock items, at the latest
+// count on the sheet ("RS"), and the new Beef Kebab goes on the menu at ₱399. Runs once; anything already there
+// (the owner's own counts and links) is left alone.
+const DEC_2026_ITEMS = [
+  ['Beef', 'Beef Kebab', 19, ['Beef Kebab']],
+  ['Beef', 'A5 Wagyu Rice', 10, ['Kobe A5 Wagyu Egg Fried Rice']],
+  ['Pica-pica', 'Fish Strips', 11, ['Fried Fish Strips']],
+  ['Pica-pica', 'Truffle Fries', 0, ['Truffle Parmesan Fries']],
+  ['Pica-pica', 'Burger Fries', 0, []],
+  ['Pica-pica', 'Fiesta Fries', 0, []],
+];
+export function seedSheets20261205() {
+  if (currentStore() !== 'ambiente' || getSetting('inventory_sheets_2026_12_05', '') === 'done') return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const now = new Date().toISOString();
+    if (!db.prepare("SELECT 1 FROM menu_items WHERE lower(name) = 'beef kebab' AND active = 1").get()) {
+      db.prepare("INSERT INTO menu_items (name, category, price_cents, sends_to_kitchen) VALUES ('Beef Kebab', 'Beef / Chicken', 39900, 1)").run();
+    }
+    const find = db.prepare('SELECT id FROM inventory_items WHERE lower(name) = lower(?) AND active = 1');
+    const dish = db.prepare("SELECT id FROM menu_items WHERE name = ? AND active = 1 AND status = 'approved'");
+    const link = db.prepare('INSERT OR IGNORE INTO menu_recipes (menu_item_id, inventory_item_id, qty) VALUES (?, ?, 1)');
+    for (const [section, name, count, dishes] of DEC_2026_ITEMS) {
+      let id = find.get(name)?.id;
+      if (!id) {
+        id = Number(db.prepare(
+          `INSERT INTO inventory_items (name, unit, quantity, threshold, created_at, updated_at, updated_by, kind, section)
+           VALUES (?, 'pcs', ?, 0, ?, ?, 'Paper sheets', 'portion', ?)`
+        ).run(name, count, now, now, section).lastInsertRowid);
+        db.prepare(
+          `INSERT INTO inventory_log (item_id, at, actor, actor_name, kind, change, quantity_after, note)
+           VALUES (?, ?, 'admin', 'Paper sheets', 'added', ?, ?, 'From the kitchen inventory sheets (Dec 5)')`
+        ).run(id, now, count, count);
+      }
+      for (const d of dishes) { const m = dish.get(d); if (m && !db.prepare('SELECT 1 FROM menu_recipes WHERE menu_item_id = ?').get(m.id)) link.run(m.id, id); }
+    }
+    setSetting('inventory_sheets_2026_12_05', 'done');
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
