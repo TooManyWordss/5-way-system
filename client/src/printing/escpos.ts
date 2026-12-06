@@ -441,6 +441,19 @@ function relink(method: PrintMethod, slot: PrinterSlot) {
   return relinks[slot] ??= linkNow(method, slot).catch(() => {}).finally(() => { delete relinks[slot]; });
 }
 
+// Where Chrome can't list the printers allowed before (getDevices: Chrome for Android keeps it behind a flag),
+// a reloaded page can't reach its Bluetooth printer without a tap. So the first tap anywhere on the screen opens
+// Chrome's printer list showing only this tablet's own printer (by the name remembered here): one more tap on it
+// and it's linked again. Each printer is asked for once per page load; cancelling leaves it until the next reload
+// or a tap on Connect.
+const bleNeedsTap = (slot: PrinterSlot) => !bleTargets[slot] && !(navigator as any).bluetooth?.getDevices && !!(navigator as any).bluetooth && !!read(slotKey(BLE_NAME_KEY, slot));
+const askedThisLoad = new Set<PrinterSlot>();
+async function relinkWithTap(slot: PrinterSlot) {
+  const name = read(slotKey(BLE_NAME_KEY, slot))!;
+  const device = await (navigator as any).bluetooth.requestDevice({ filters: [{ name }], optionalServices: BLE_SERVICES });
+  return attachBle(device, slot);
+}
+
 // Keeps the chosen printers linked with no tap: on opening the screen, when a link drops, when the Wi-Fi goes
 // off or comes back, and every few seconds until a missing printer answers. Printers don't need the internet.
 const LINK_RETRY = 15_000;
@@ -461,10 +474,19 @@ export function keepPrintersLinked(wanted: () => PrinterLink[], changed: (slot: 
   for (const name of ['online', 'offline']) window.addEventListener(name, nudge);
   document.addEventListener('visibilitychange', shown);
   usbApi()?.addEventListener?.('connect', nudge); usbApi()?.addEventListener?.('disconnect', unplugged);
+  // One chooser per tap (Chrome allows only one), the receipt printer first.
+  const tapped = (e: Event) => {
+    if ((e.target as Element | null)?.closest?.('[data-connects-printer]')) return; // that button asks for it itself
+    const slot = wanted().find(([method, slot]) => method === 'ble' && !askedThisLoad.has(slot) && bleNeedsTap(slot))?.[1];
+    if (!slot) return;
+    askedThisLoad.add(slot);
+    void relinkWithTap(slot).then((name) => { if (!stopped) changed(slot, name); }).catch(() => {});
+  };
+  document.addEventListener('pointerup', tapped, true);
   const timer = window.setInterval(check, LINK_RETRY);
   check();
   return () => {
-    stopped = true; clearTimeout(soon); clearInterval(timer);
+    stopped = true; clearTimeout(soon); clearInterval(timer); document.removeEventListener('pointerup', tapped, true);
     linkDrops.removeEventListener('drop', nudge);
     for (const name of ['online', 'offline']) window.removeEventListener(name, nudge);
     document.removeEventListener('visibilitychange', shown);
@@ -474,7 +496,7 @@ export function keepPrintersLinked(wanted: () => PrinterLink[], changed: (slot: 
 // What Printer settings shows while there's no link to a printer.
 export function printerWaitingText(method: PrintMethod, slot: PrinterSlot = 'receipt') {
   if (!read(slotKey(method === 'ble' ? BLE_NAME_KEY : USB_KEY, slot)) || (method !== 'ble' && method !== 'usb')) return 'Not connected';
-  return method === 'ble' && !bleTargets[slot] && !(navigator as any).bluetooth?.getDevices ? 'Not connected. Tap Connect once: this browser can’t find it again by itself after a reload.' : 'Reconnecting…';
+  return method === 'ble' && !bleTargets[slot] && !(navigator as any).bluetooth?.getDevices ? 'Not connected. Tap anywhere on the screen and choose the printer: this browser can’t find it again by itself after a reload.' : 'Reconnecting…';
 }
 
 export function connectedPrinter(method: PrintMethod, slot: PrinterSlot = 'receipt') {

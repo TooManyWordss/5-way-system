@@ -121,7 +121,7 @@ export function KitchenPrintBanner({ printing, active }: { printing: KitchenPrin
       : handed ? `${handed.count} ${handed.count === 1 ? 'ticket' : 'tickets'} couldn’t print here, so the till printed ${handed.count === 1 ? 'it' : 'them'}. ${handed.message}`
       : `The ${station} printer isn’t connected, so new tickets print at the till instead.`}</span>
     <div className="kp-banner-actions">
-      <button className="btn primary small" disabled={busy} onClick={() => void connect()}>{waiting ? 'Connect printer & print' : 'Connect printer'}</button>
+      <button className="btn primary small" data-connects-printer disabled={busy} onClick={() => void connect()}>{waiting ? 'Connect printer & print' : 'Connect printer'}</button>
       {(failed || handed) && <button className="btn ghost small" onClick={skip}>{waiting ? 'Don’t print them' : 'Dismiss'}</button>}
     </div>
   </div>;
@@ -137,7 +137,7 @@ export function KitchenPrinterSettings({ printing, onClose }: { printing: Kitche
       <option value="usb">USB cable (Chrome)</option>
     </select></label>
     <p className="hint">{settings.method === 'ble' ? 'Prints straight from Chrome over Bluetooth, no app needed. Tap Connect and pick the printer. After a reload it reconnects by itself where Chrome allows; otherwise a banner asks you to connect.' : 'Plug the printer into the tablet with a USB OTG cable, tap Connect and choose it. Chrome remembers the printer.'} Needs the HTTPS address.</p>
-    <div className="sheet-actions"><span className="hint">{printer ?? printerWaitingText(settings.method)}</span><button className="btn" disabled={busy} onClick={() => void connect()}>Connect</button></div>
+    <div className="sheet-actions"><span className="hint">{printer ?? printerWaitingText(settings.method)}</span><button className="btn" data-connects-printer disabled={busy} onClick={() => void connect()}>Connect</button></div>
     <label>Paper width<select value={settings.paper} onChange={(e) => save({ ...settings, paper: e.target.value as Settings['paper'] })}><option value="58">58 mm (32 characters)</option><option value="80">80 mm (48 characters)</option></select></label>
     <label className="check"><input type="checkbox" checked={settings.cut} onChange={(e) => save({ ...settings, cut: e.target.checked })} /> Cut the paper after each ticket (printers with a cutter)</label>
     {failed && <p className="status error" role="status">Last print failed: {failed.message}</p>}
