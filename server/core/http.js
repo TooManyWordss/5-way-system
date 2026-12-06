@@ -39,27 +39,30 @@ export async function handToTill(payload, store = currentStore(), ms = 8000) {
   }
   return false;
 }
-// ---------- Shared printers ----------
-// A till or waiter tablet can offer its printer to the other tablets under a name ("Bar printer"). A Bluetooth or
-// USB printer takes one tablet at a time, so the others don't connect to it: their prints go through the server to
-// the tablet that holds it, which prints them. A waiter tablet printing on its own printer is reached the same
-// way, without being listed to the others.
-const PRINT_ROLES = ['pos', 'barista'];
-const printerHost = (store, device) => PRINT_ROLES.flatMap((role) => realScreens(store, role)).find((s) => device && s.data.printer?.device === device);
-export const sharedPrinters = (store = currentStore()) => {
-  const seen = new Map();
-  for (const role of PRINT_ROLES) for (const s of realScreens(store, role)) {
-    const p = s.data.printer;
-    if (p?.listed && !seen.has(p.device)) seen.set(p.device, { device: p.device, name: p.name, till: role === 'pos' });
+// ---------- The three printers, shared ----------
+// The café has a cashier printer, a kitchen printer and a barista printer. Each is linked (Bluetooth or USB) to
+// one tablet, any of them: the till, a waiter tablet or the kitchen tablet. That tablet says it holds it, and
+// everything meant for that printer, from any tablet, goes through the server to it. A printer takes one tablet
+// at a time, so the other tablets never connect to it themselves.
+export const PRINTERS = ['cashier', 'kitchen', 'barista'];
+const HOLDER_ROLES = ['pos', 'barista', 'kitchen'];
+const holders = (store, printer) => HOLDER_ROLES.flatMap((role) => realScreens(store, role)).filter((s) => s.data.holds?.includes(printer));
+const PLACE = { pos: 'the till', barista: 'a waiter tablet', kitchen: 'the kitchen tablet' };
+// Which tablet holds each printer right now (for Printers on every tablet).
+export const printerHolders = (store = currentStore()) => Object.fromEntries(PRINTERS.map((p) => {
+  const s = holders(store, p)[0];
+  return [p, s ? { place: PLACE[s.data.role], who: s.data.holderName ?? null, socket: s.id } : null];
+}));
+// Prints on the tablet holding that printer: slips (each for that printer) and/or the cashier's copy. True when
+// it printed. The kitchen tablet takes its slips one by one, as it does for ORDER CANCELLED slips.
+export async function askPrinter(printer, payload, store = currentStore(), ms = 8000) {
+  for (const host of holders(store, printer)) {
+    const ok = host.data.role === 'kitchen'
+      ? (await Promise.all((payload.slips ?? []).map((slip) => host.timeout(ms).emitWithAck('slip.print', slip).then((r) => !!r?.ok, () => false)))).every(Boolean) && !payload.copy
+      : !!(await host.timeout(ms).emitWithAck('slips.takeover', { ...payload, shared: true }).catch(() => null))?.ok;
+    if (ok) return true;
   }
-  return [...seen.values()];
-};
-export const isTillPrinter = (device, store = currentStore()) => printerHost(store, device)?.data.role === 'pos';
-// Sends slips (and the cashier's copy) to the tablet holding that printer; true when it printed them.
-export async function askPrinter(device, payload, store = currentStore(), ms = 8000) {
-  const host = printerHost(store, device);
-  if (!host) return false;
-  return !!(await host.timeout(ms).emitWithAck('slips.takeover', payload).catch(() => null))?.ok;
+  return false;
 }
 export const notifyOwnerOverview = () => { if (currentStore() === 'rairock') io.to('ambiente:admin').emit('stores.updated'); };
 

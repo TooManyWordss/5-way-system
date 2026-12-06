@@ -101,13 +101,16 @@ export function useKitchenPrinting(slips: KitchenSlip[], active: boolean, statio
   const skip = () => { if (failed) markPrinted(failed.slips.map((s) => s.key)); setFailed(null); setHanded(null); };
   // Asked by the server before the till decides on paper slips: a tablet with printing off leaves them to the till.
   const status = () => ({ prints: live.current.on });
+  // While it prints, this tablet holds the kitchen printer for every tablet (see printerHolders on the server).
+  const share = () => live.current.on ? { holds: [station] } : null;
+  useEffect(() => { window.dispatchEvent(new Event('printer.share')); }, [settings.on]);
   // Prints a slip the server sends now (an ORDER CANCELLED slip). False when this tablet doesn't print, so the till does.
   const printNow = async (slip: ReceiptData) => {
     if (!active || !live.current.on || slip.prep !== station) return false;
     await send([{ ...slip, key: `now:${slip.label}:${slip.created_at}:${slip.banner ?? ''}` }]);
     return true;
   };
-  return { settings, save, printer, failed, handed, busy, connect, test, skip, wake, status, station, printNow };
+  return { settings, save, printer, failed, handed, busy, connect, test, skip, wake, status, share, station, printNow };
 }
 
 // Shown above the tickets when printing is on but the printer needs a tap, or tickets didn't print.

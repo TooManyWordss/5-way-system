@@ -1,7 +1,7 @@
 import { requireRole, SELLERS } from '../auth/sessions.js';
 import { localDate, money } from '../core/dates.js';
 import { db } from '../core/db.js';
-import { app, askPrinter, notifyOwnerOverview, sharedPrinters, storeBroadcast } from '../core/http.js';
+import { app, askPrinter, notifyOwnerOverview, PRINTERS, printerHolders, storeBroadcast } from '../core/http.js';
 import { attachItems, loadOrder, logActivity } from './orders.js';
 import { voidOrder } from './routes.js';
 import { printWaiterSlips } from '../kitchen/slips.js';
@@ -38,13 +38,13 @@ function moveParty(req, from, to) {
   announceTables();
 }
 
-// The printers the till and waiter tablets share with each other right now.
-app.get('/api/printers', requireRole(...SELLERS), (req, res) => res.json(sharedPrinters()));
-// A till prints its kitchen or barista slips on a printer another tablet shares.
-app.post('/api/printers/print', requireRole(...SELLERS), async (req, res) => {
-  const { device, slips } = req.body ?? {};
-  if (typeof device !== 'string' || !Array.isArray(slips) || !slips.length || slips.length > 4) return res.status(400).json({ error: 'Nothing to print' });
-  res.json({ ok: await askPrinter(device, { slips: slips.slice(0, 4), shared: true }) });
+// Which tablet holds each of the three printers right now.
+app.get('/api/printers', requireRole(...SELLERS, 'kitchen'), (req, res) => res.json(printerHolders()));
+// A tablet prints its slips on a printer another tablet holds: true when that tablet printed them.
+app.post('/api/printers/print', requireRole(...SELLERS, 'kitchen'), async (req, res) => {
+  const { printer, slips } = req.body ?? {};
+  if (!PRINTERS.includes(printer) || printer === 'cashier' || !Array.isArray(slips) || !slips.length || slips.length > 4) return res.status(400).json({ error: 'Nothing to print' });
+  res.json({ ok: await askPrinter(printer, { slips: slips.slice(0, 4).map((slip) => ({ ...slip, prep: printer })) }) });
 });
 
 // What's waiting for the cashier today: waiters' held orders and table moves.

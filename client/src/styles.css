@@ -645,3 +645,6 @@ body.kb-open .dialog-backdrop{bottom:var(--kb-h)}body.kb-open .toast{bottom:calc
 .pos-shell[data-view=requests] .pos-cart{display:none}
 .pos-shell[data-view=stock]{grid-template-columns:1fr}
 .pos-shell[data-view=stock] .pos-cart{display:none}
+
+/* Printers: the cashier, kitchen and barista printers, and which tablet holds each. */
+.printer-box{margin:10px 0}.printer-box .printer-where{margin:4px 0 6px;font-weight:600}
