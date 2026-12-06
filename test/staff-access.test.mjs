@@ -38,11 +38,15 @@ test('multi-screen codes, per-person limits, waiter approvals and table moves', 
     }
     assert.deepEqual(stock.find((i) => i.name === 'Beef Kebab').used_in, ['Beef Kebab']);
 
-    // A waiter's order waits for the cashier; rejecting it puts the stock back and frees the table.
+    // A waiter's order goes to the kitchen at once but waits for the cashier before it's on the bill; rejecting it
+    // takes it off the kitchen, puts the stock back and frees the table.
+    const kitchenScreen = await server.login('kitchen'), tickets = async () => (await request('/api/kitchen/tickets', kitchenScreen)).data.map((o) => o.id);
     const tables = (await request('/api/tables', pos)).data, [t1, t2, t3] = ['C-1', 'C-2', 'C-3'].map((n) => tables.find((t) => t.name === n));
     const send = (table, code) => request('/api/orders', waiter, { clientId: crypto.randomUUID(), payLater: true, table: { tableId: table.id, guests: 2 }, items: [{ menuItemId: kebab.id, qty: 2 }], staffCode: code });
     const held = await send(t1, '4455');
     assert.equal(held.data.status, 'held');
+    assert.deepEqual(await tickets(), [held.data.id], 'the kitchen has it before the cashier approves');
+    assert.equal((await request('/api/tables', pos)).data.find((t) => t.id === t1.id).party?.unpaid_cents ?? 0, 0, 'not on the bill yet');
     assert.equal((await request('/api/inventory', await server.login('inventory'))).data.find((i) => i.name === 'Beef Kebab').quantity, 17);
     const waiting = (await request('/api/requests', pos)).data;
     assert.deepEqual(waiting.orders.map((o) => o.id), [held.data.id]);
@@ -50,10 +54,13 @@ test('multi-screen codes, per-person limits, waiter approvals and table moves', 
     assert.equal((await request(`/api/requests/order/${held.data.id}/reject`, pos, { staffCode: '4455', reason: 'Wrong table' })).status, 200);
     assert.equal((await request('/api/inventory', await server.login('inventory'))).data.find((i) => i.name === 'Beef Kebab').quantity, 19, 'stock back');
     assert.equal((await request('/api/tables', pos)).data.find((t) => t.id === t1.id).party, null, 'table free again');
+    assert.deepEqual(await tickets(), [], 'off the kitchen screen');
 
     // Approved, the party moves tables: the cashier at once, a waiter by asking the cashier.
     const order = await send(t1, '4455');
     assert.equal((await request(`/api/requests/order/${order.data.id}/approve`, pos, { staffCode: '4455' })).status, 200);
+    assert.deepEqual(await tickets(), [order.data.id], 'still on the kitchen screen, once');
+    assert.equal((await request('/api/tables', pos)).data.find((t) => t.id === t1.id).party?.unpaid_cents, order.data.total_cents, 'on the bill now');
     const moved = await request(`/api/tables/${t1.id}/move`, pos, { toTableId: t2.id, staffCode: '4455' });
     assert.equal(moved.status, 200);
     let now = (await request('/api/tables', pos)).data;

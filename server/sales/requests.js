@@ -8,9 +8,9 @@ import { printWaiterSlips } from '../kitchen/slips.js';
 import { announceTables, openTableOrders } from '../tables/routes.js';
 
 // ---------- Waiter requests: the cashier approves ----------
-// Anything a waiter does officially goes to the cashier first. A waiter's order is saved "held": not billed and not
-// sent to the kitchen until the cashier approves it with their code (then the stations and the cashier's printer get
-// it); rejecting it puts its stock back. A waiter moving a party to another table waits for approval the same way.
+// Anything a waiter does officially goes to the cashier first. A waiter's order goes to the kitchen and barista at
+// once (their slips and the cashier's copy print when it's sent) but is saved "held": not on the table's bill until
+// the cashier approves it with their code. Rejecting it puts its stock back and prints ORDER CANCELLED at the stations. A waiter moving a party to another table waits for approval the same way.
 // The cashier moves a party straight away. Every approval is signed with the cashier's code (see codes.js).
 
 
@@ -54,7 +54,9 @@ app.get('/api/requests', requireRole(...SELLERS), (req, res) => {
 app.post('/api/requests/order/:id/approve', requireRole('pos'), (req, res) => {
   const order = loadOrder(Number(req.params.id));
   if (!order || order.status !== 'held') return res.status(409).json({ error: 'That order was already approved or rejected' });
-  const kitchenStatus = order.items.some((i) => i.sends_to_kitchen && i.qty > 0) ? 'new' : 'none';
+  // Orders from before slips printed at once were kept from the kitchen too: those go to the stations now.
+  const late = order.kitchen_status === 'held';
+  const kitchenStatus = !late ? order.kitchen_status : order.items.some((i) => i.sends_to_kitchen && i.qty > 0) ? 'new' : 'none';
   db.prepare("UPDATE orders SET status = 'open', kitchen_status = ? WHERE id = ? AND status = 'held'").run(kitchenStatus, order.id);
   logActivity(req, 'order.approved', `Approved ${order.staff_name ?? 'a waiter'}’s order #${order.receipt_label} for ${order.table_name ?? 'a table'} (${money(order.total_cents)})`, order.id);
   const approved = loadOrder(order.id);
@@ -62,7 +64,7 @@ app.post('/api/requests/order/:id/approve', requireRole('pos'), (req, res) => {
   res.locals.codeDetail = `Approved ${order.staff_name ?? 'waiter'}’s order #${order.receipt_label} · ${order.table_name ?? ''} · ${money(order.total_cents)}`;
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.updated', approved);
   announceTables(); announceRequests(); notifyOwnerOverview();
-  void printWaiterSlips(approved).catch(() => {});
+  if (late) void printWaiterSlips(approved).catch(() => {});
   res.json(approved);
 });
 
@@ -70,7 +72,7 @@ app.post('/api/requests/order/:id/reject', requireRole('pos'), (req, res) => {
   const order = loadOrder(Number(req.params.id));
   if (!order || order.status !== 'held') return res.status(409).json({ error: 'That order was already approved or rejected' });
   const why = typeof req.body?.reason === 'string' && req.body.reason.trim() ? `: ${req.body.reason.trim().slice(0, 120)}` : '';
-  const rejected = voidOrder(req, order, `Rejected by the cashier${why}`, { stations: false });
+  const rejected = voidOrder(req, order, `Rejected by the cashier${why}`, { stations: order.kitchen_status !== 'held' });
   res.locals.codeOrderId = order.id;
   res.locals.codeDetail = `Rejected ${order.staff_name ?? 'waiter'}’s order #${order.receipt_label}${why}`;
   announceRequests();

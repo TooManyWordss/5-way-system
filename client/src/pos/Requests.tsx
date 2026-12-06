@@ -4,8 +4,9 @@ import { money, time } from '../shared/format';
 import type { Order } from '../shared/types';
 
 // ----- Waiter requests (the cashier's till) -----
-// A waiter's order waits here, held, until the cashier approves it (it then goes on the table's bill, to the
-// kitchen and barista, and the cashier's copy prints) or rejects it (its stock goes back). A waiter asking to move
+// A waiter's order goes to the kitchen and barista (and the cashier's copy prints) as soon as it's sent; it waits
+// here, off the table's bill, until the cashier approves it or rejects it (its stock goes back, the stations get
+// an ORDER CANCELLED slip). A waiter asking to move
 // a party to another table waits here too. Each answer is signed with the cashier's code.
 
 type Move = { id: number; from_name: string; to_name: string; requested_by: string | null; requested_at: string };
@@ -39,8 +40,8 @@ export function RequestsView({ requests, signed, notify, onChanged }: {
       <div className="rc-head"><strong>{o.table_name ?? 'Takeout'}</strong><span className="rc-time">{time(o.created_at)}</span><span className="pill wait">Waiting for approval</span><span className="rc-total">{money(o.total_cents)}</span></div>
       <div>{o.items.map((i) => `${i.qty}× ${i.name}${i.note ? ` (${i.note})` : ''}`).join(' · ')}</div>
       <div className="rc-foot"><span className="rc-meta">Sent by {o.staff_name ?? 'a waiter'}</span>
-        <button className="btn small danger-outline" onClick={() => signed(`Reject the order for ${o.table_name ?? 'takeout'}`, 'Reject', answer(`/api/requests/order/${o.id}/reject`, {}, `Rejected · ${o.table_name ?? ''}’s order was not sent`))}>Reject</button>
-        <button className="btn small primary" onClick={() => signed(`Approve the order for ${o.table_name ?? 'takeout'} · ${money(o.total_cents)}`, 'Approve', answer(`/api/requests/order/${o.id}/approve`, {}, `Approved · ${o.table_name ?? ''}’s order went to the kitchen`))}>Approve</button>
+        <button className="btn small danger-outline" onClick={() => signed(`Reject the order for ${o.table_name ?? 'takeout'}`, 'Reject', answer(`/api/requests/order/${o.id}/reject`, {}, `Rejected · the kitchen and bar get an ORDER CANCELLED slip`))}>Reject</button>
+        <button className="btn small primary" onClick={() => signed(`Approve the order for ${o.table_name ?? 'takeout'} · ${money(o.total_cents)}`, 'Approve', answer(`/api/requests/order/${o.id}/approve`, {}, `Approved · added to ${o.table_name ?? 'the table'}’s bill`))}>Approve</button>
       </div>
     </article>)}
     {moves.length > 0 && <h2>Table moves</h2>}

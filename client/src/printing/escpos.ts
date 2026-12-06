@@ -12,7 +12,7 @@ export type ReceiptLine = { name?: string; qty: number; unit_price_cents?: numbe
 // waiter). A bill printed before paying names only who served it.
 export function receiptPeople(r: { staff_name?: string | null; billed_by_name?: string | null; status?: string | null; heading?: string; test?: boolean }): string[] {
   if (r.test) return [];
-  const paid = !r.heading && r.status !== 'open';
+  const paid = !r.heading && r.status !== 'open' && r.status !== 'held';
   const cashier = r.billed_by_name ?? (paid ? r.staff_name ?? null : null);
   const out: string[] = [];
   if (r.staff_name && r.staff_name !== cashier) out.push(`Served by ${r.staff_name}`);
@@ -199,6 +199,7 @@ export function encodeOrderCopy(r: ReceiptData, options: PrintOptions) {
   if (r.tax_cents) p.row('Tax', peso(r.tax_cents));
   p.bold(true).size(false, true).row('ORDER TOTAL', peso(orderTotal)).size(false, false).bold(false);
   if (r.status === 'open') p.line('Unpaid - on the table bill');
+  if (r.status === 'held') p.line('Waiter order - approve it in Requests');
   p.rule('=').raw(LF, LF, LF, LF);
   if (options.cut) p.raw(GS, 0x56, 0x42, 0x00);
   return p.done();
