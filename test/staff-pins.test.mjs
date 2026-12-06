@@ -38,7 +38,7 @@ test('a staff code opens only its own screen, names the cashier, and is in the P
     // The waiter sends a table order with their code; the cashier takes payment with theirs.
     const sent = await request('/api/orders', waiter, { clientId: crypto.randomUUID(), payLater: true, table: { tableId: table.id, guests: 2 }, items: [{ menuItemId: item.id, qty: 1 }], staffCode: '1357' });
     assert.equal(sent.status, 201);
-    assert.equal((await request(`/api/requests/order/${sent.data.id}/approve`, pos, { staffCode: '2468' })).status, 200);
+    assert.equal(sent.data.status, 'open', 'on the bill with no approval');
     const due = (await request(`/api/tables/${table.id}/bill`, pos)).data.orders.reduce((n, o) => n + o.total_cents, 0);
     const paid = await request(`/api/tables/${table.id}/pay`, pos, { billId: crypto.randomUUID(), paymentMethod: 'cash', cashTenderedCents: due, totalCents: due, staffCode: '2468' });
     assert.equal(paid.status, 200);

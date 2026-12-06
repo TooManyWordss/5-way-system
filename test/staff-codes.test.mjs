@@ -37,9 +37,7 @@ test('staff codes: every bill out, waiter order and stock change says who did it
     const sent = await order(waiter, tables[1], { staffCode: '5932' });
     assert.equal(sent.status, 201);
     assert.equal(sent.data.staff_name, 'Ben');
-    // The cashier approves the waiter's order with their own code.
-    assert.equal((await request(`/api/requests/order/${sent.data.id}/approve`, pos, {})).status, 403, 'approving needs the cashier’s code');
-    assert.equal((await request(`/api/requests/order/${sent.data.id}/approve`, pos, { staffCode: '4821' })).status, 200);
+    assert.equal(sent.data.status, 'open', 'on the bill with no approval');
     assert.equal((await request(`/api/tables/${tables[1].id}/request-bill`, waiter, { paymentMethod: 'cash' })).status, 403);
     assert.equal((await request(`/api/tables/${tables[1].id}/request-bill`, waiter, { paymentMethod: 'cash', staffCode: '5932' })).status, 200);
     assert.equal((await request('/api/tables', pos)).data.find((t) => t.id === tables[1].id).party.bill_requested_by, 'Ben');

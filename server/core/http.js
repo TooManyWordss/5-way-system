@@ -51,7 +51,7 @@ const PLACE = { pos: 'the till', barista: 'a waiter tablet', kitchen: 'the kitch
 // Which tablet holds each printer right now (for Printers on every tablet).
 export const printerHolders = (store = currentStore()) => Object.fromEntries(PRINTERS.map((p) => {
   const s = holders(store, p)[0];
-  return [p, s ? { place: PLACE[s.data.role], who: s.data.holderName ?? null, socket: s.id } : null];
+  return [p, s ? { place: PLACE[s.data.role], role: s.data.role, who: s.data.holderName ?? null, printer: s.data.printerNames?.[p] ?? null, socket: s.id } : null];
 }));
 // Prints on the tablet holding that printer: slips (each for that printer) and/or the cashier's copy. True when
 // it printed. The kitchen tablet takes its slips one by one, as it does for ORDER CANCELLED slips.

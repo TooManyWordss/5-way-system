@@ -8,9 +8,9 @@ import { printWaiterSlips } from '../kitchen/slips.js';
 import { announceTables, openTableOrders } from '../tables/routes.js';
 
 // ---------- Waiter requests: the cashier approves ----------
-// Anything a waiter does officially goes to the cashier first. A waiter's order goes to the kitchen and barista at
-// once (their slips and the cashier's copy print when it's sent) but is saved "held": not on the table's bill until
-// the cashier approves it with their code. Rejecting it puts its stock back and prints ORDER CANCELLED at the stations. A waiter moving a party to another table waits for approval the same way.
+// A waiter's order needs no approval: it goes on the bill and to the stations when it's sent. A waiter moving a
+// party to another table waits here for the cashier's approval. Orders saved "held" before that change (status
+// 'held') still show here, to approve or reject: rejecting puts their stock back and prints ORDER CANCELLED.
 // The cashier moves a party straight away. Every approval is signed with the cashier's code (see codes.js).
 
 

@@ -1,3 +1,4 @@
+import { printerLabel } from '../shared/PrinterStrip';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { connectPrinter, encodeKitchenSlip, joinPrints, keepPrintersLinked, printerWaitingText, reconnectPrinter, sendToPrinter, type ReceiptData } from '../printing/escpos';
 import { api } from '../shared/api';
@@ -102,8 +103,9 @@ export function useKitchenPrinting(slips: KitchenSlip[], active: boolean, statio
   // Asked by the server before the till decides on paper slips: a tablet with printing off leaves them to the till.
   const status = () => ({ prints: live.current.on });
   // While it prints, this tablet holds the kitchen printer for every tablet (see printerHolders on the server).
-  const share = () => live.current.on ? { holds: [station] } : null;
-  useEffect(() => { window.dispatchEvent(new Event('printer.share')); }, [settings.on]);
+  const linked = useRef<string | null>(null); linked.current = printerLabel(settings.method, printer);
+  const share = () => live.current.on ? { holds: [station], names: { [station]: linked.current } } : null;
+  useEffect(() => { window.dispatchEvent(new Event('printer.share')); }, [settings.on, settings.method, printer]);
   // Prints a slip the server sends now (an ORDER CANCELLED slip). False when this tablet doesn't print, so the till does.
   const printNow = async (slip: ReceiptData) => {
     if (!active || !live.current.on || slip.prep !== station) return false;

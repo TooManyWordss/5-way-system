@@ -68,9 +68,12 @@ io.on('connection', (socket) => {
   socket.on('printer.share', (info) => {
     if (!['pos', 'barista', 'kitchen'].includes(socket.data.role) || socket.data.mirror) return;
     const holds = Array.isArray(info?.holds) ? PRINTERS.filter((p) => info.holds.includes(p)) : [];
-    const before = JSON.stringify(socket.data.holds ?? []);
+    // The name of the printer linked for each (null while it isn't linked), for the printer strip on every tablet.
+    const names = Object.fromEntries(holds.map((p) => [p, typeof info?.names?.[p] === 'string' && info.names[p].trim() ? info.names[p].trim().slice(0, 40) : null]));
+    const before = JSON.stringify([socket.data.holds ?? [], socket.data.printerNames ?? {}]);
     socket.data.holds = holds;
-    if (JSON.stringify(holds) !== before) printersChanged();
+    socket.data.printerNames = names;
+    if (JSON.stringify([holds, names]) !== before) printersChanged();
   });
   socket.on('disconnect', () => { tellOwner(); if (socket.data.holds?.length) printersChanged(); });
 });

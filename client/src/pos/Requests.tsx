@@ -4,10 +4,9 @@ import { money, time } from '../shared/format';
 import type { Order } from '../shared/types';
 
 // ----- Waiter requests (the cashier's till) -----
-// A waiter's order goes to the kitchen and barista (and the cashier's copy prints) as soon as it's sent; it waits
-// here, off the table's bill, until the cashier approves it or rejects it (its stock goes back, the stations get
-// an ORDER CANCELLED slip). A waiter asking to move
-// a party to another table waits here too. Each answer is signed with the cashier's code.
+// A waiter asking to move a party to another table waits here for the cashier. (A waiter's order needs no
+// approval; any saved "held" before that change still shows here to approve or reject.) Each answer is signed
+// with the cashier's code.
 
 type Move = { id: number; from_name: string; to_name: string; requested_by: string | null; requested_at: string };
 export type Requests = { orders: Order[]; moves: Move[] };
@@ -33,7 +32,7 @@ export function RequestsView({ requests, signed, notify, onChanged }: {
     catch (e) { notify((e as Error).message); }
   };
   const { orders, moves } = requests;
-  if (!orders.length && !moves.length) return <div className="requests-view"><p className="empty">No waiter requests right now. Waiters’ orders and table moves wait here for your approval.</p></div>;
+  if (!orders.length && !moves.length) return <div className="requests-view"><p className="empty">No waiter requests right now. Waiters’ table moves wait here for your approval.</p></div>;
   return <div className="requests-view">
     {orders.length > 0 && <h2>Orders from waiters</h2>}
     {orders.map((o) => <article className="receipt-card request-card" key={o.id}>

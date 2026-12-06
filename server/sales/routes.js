@@ -96,9 +96,9 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
     if (cashTenderedCents < total) return res.status(400).json({ error: 'Cash received is less than the total' });
     tendered = cashTenderedCents;
   }
-  // A waiter's order goes to the kitchen and barista straight away (their slips and the cashier's copy print now),
-  // but it's held off the table's bill until the cashier approves it.
-  const held = req.role === 'barista';
+  // A waiter's order goes on the table's bill and to the kitchen and barista straight away: no approval needed.
+  // Its slips and the cashier's copy print on the shared printers (see printWaiterSlips).
+  const fromWaiter = req.role === 'barista';
   const kitchenStatus = lines.some((l) => l.station) ? 'new' : 'none';
 
   // Dine-in: which table, how many, and when they sat down. No table = takeout / counter.
@@ -134,7 +134,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
         )
         .run(clientId, station, next, rungUpAt, payLater ? 'cash' : paidBy, reference, subtotal, tax, total, kitchenStatus, tendered,
           tendered === null ? null : tendered - total, req.staff?.id ?? null, req.staff?.name ?? null,
-          table?.id ?? null, table?.name ?? null, guests, customerTag, seatedAt, bill.discount_cents, JSON.stringify(discount), held ? 'held' : payLater ? 'open' : 'paid')
+          table?.id ?? null, table?.name ?? null, guests, customerTag, seatedAt, bill.discount_cents, JSON.stringify(discount), payLater ? 'open' : 'paid')
         .lastInsertRowid
     );
     const insertItem = db.prepare(
@@ -158,16 +158,13 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const order = loadOrder(orderId);
   // For the PIN history line of the staff code that confirmed it (see server/staff/codes.js).
   res.locals.codeOrderId = order.id;
-  res.locals.codeDetail = `${held ? `Sent to the kitchen and bar · waiting for the cashier’s approval · ${order.table_name ?? 'a table'}` : payLater ? `Sent to ${order.table_name ?? 'a table'}` : `Order #${order.receipt_label}`} · ${money(order.total_cents)}`;
+  res.locals.codeDetail = `${fromWaiter ? `Sent to the kitchen and bar · ${order.table_name ?? 'a table'}` : payLater ? `Sent to ${order.table_name ?? 'a table'}` : `Order #${order.receipt_label}`} · ${money(order.total_cents)}`;
   storeBroadcast(['kitchen', 'admin', 'pos', 'barista']).emit('order.created', order);
   if (order.table_id) announceTables();
   notifyOwnerOverview();
   res.status(201).json(order);
-  // The kitchen and barista slips and the cashier's copy print now; the cashier approves it for the bill in Requests.
-  if (held) {
-    storeBroadcast(['pos', 'barista', 'admin']).emit('requests.updated');
-    void printWaiterSlips(order).catch(() => {});
-  }
+  // The kitchen and barista slips and the cashier's copy print now.
+  if (fromWaiter) void printWaiterSlips(order).catch(() => {});
 });
 
 // Cashiers and baristas may change or void today's receipts from their own till; the owner may change any.
