@@ -41,13 +41,16 @@ export function useSession(role: Role) {
   return { user, ready };
 }
 // What the server asks a screen directly: whether it prints its own slips, or to print another station's.
-export type LiveAsks = { status?: () => object; takeover?: (data: any) => Promise<boolean>; print?: (slip: any) => Promise<boolean> };
+// `share` says which printer this tablet holds for the others (or for its own orders); see sharedPrinters on the server.
+export type LiveAsks = { status?: () => object; takeover?: (data: any) => Promise<boolean>; print?: (slip: any) => Promise<boolean>; share?: () => object | null };
 export function useLive(onEvent?: (event: string, data: any) => void, asks?: LiveAsks) {
   const [state, setState] = useState<'Connecting' | 'Live' | 'Offline'>('Connecting');
   const asked = useRef(asks); asked.current = asks;
   useEffect(() => {
     const socket: Socket = io({ withCredentials: true, auth: { store: STORE, screen: roleFromPath() } });
-    socket.on('connect', () => setState('Live'));
+    const share = () => socket.emit('printer.share', asked.current?.share?.() ?? null);
+    socket.on('connect', () => { setState('Live'); share(); });
+    window.addEventListener('printer.share', share);
     socket.on('disconnect', () => setState('Offline'));
     // The server asks before the till decides whether to print a paper slip: a screen that answers is really there.
     socket.on('screen.check', (answer?: (r: object) => void) => answer?.(asked.current?.status?.() ?? {}));
@@ -55,9 +58,9 @@ export function useLive(onEvent?: (event: string, data: any) => void, asks?: Liv
     // The server asks a station to print a slip now (an ORDER CANCELLED slip): the screen answers whether it did.
     socket.on('slip.print', async (data: any, answer?: (r: object) => void) => answer?.({ ok: await (asked.current?.print?.(data) ?? Promise.resolve(false)).catch(() => false) }));
     socket.on('connect_error', (e) => { setState('Offline'); if (e.message === 'unauthorized') { clearCachedSessions(); location.href = storeUrl(`/login?role=${roleFromPath()}`); } });
-    const events = ['order.created','order.updated','ticket.updated','menu.requested','menu.updated','inventory.updated','inventory.low','security.updated','stores.updated','tables.updated','dining.updated','screens.updated','pickup.updated','bill.requested','slips.unprinted','pin.used','requests.updated'];
+    const events = ['order.created','order.updated','ticket.updated','menu.requested','menu.updated','inventory.updated','inventory.low','security.updated','stores.updated','tables.updated','dining.updated','screens.updated','pickup.updated','bill.requested','slips.unprinted','pin.used','requests.updated','printers.updated'];
     events.forEach((event) => socket.on(event, (data) => { if(['dining.updated','tables.updated','order.created','order.updated','ticket.updated','pickup.updated'].includes(event)) window.dispatchEvent(new Event('dining.live')); onEvent?.(event, data); }));
-    return () => { socket.disconnect(); };
+    return () => { window.removeEventListener('printer.share', share); socket.disconnect(); };
   }, [onEvent]);
   return state;
 }

@@ -166,7 +166,8 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   // The kitchen and barista slips and the cashier's copy print now; the cashier approves it for the bill in Requests.
   if (held) {
     storeBroadcast(['pos', 'barista', 'admin']).emit('requests.updated');
-    void printWaiterSlips(order).catch(() => {});
+    const printOn = typeof req.body?.printOn === 'string' ? req.body.printOn.slice(0, 64) : null;
+    void printWaiterSlips(order, undefined, printOn).catch(() => {});
   }
 });
 

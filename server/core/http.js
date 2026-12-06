@@ -39,6 +39,28 @@ export async function handToTill(payload, store = currentStore(), ms = 8000) {
   }
   return false;
 }
+// ---------- Shared printers ----------
+// A till or waiter tablet can offer its printer to the other tablets under a name ("Bar printer"). A Bluetooth or
+// USB printer takes one tablet at a time, so the others don't connect to it: their prints go through the server to
+// the tablet that holds it, which prints them. A waiter tablet printing on its own printer is reached the same
+// way, without being listed to the others.
+const PRINT_ROLES = ['pos', 'barista'];
+const printerHost = (store, device) => PRINT_ROLES.flatMap((role) => realScreens(store, role)).find((s) => device && s.data.printer?.device === device);
+export const sharedPrinters = (store = currentStore()) => {
+  const seen = new Map();
+  for (const role of PRINT_ROLES) for (const s of realScreens(store, role)) {
+    const p = s.data.printer;
+    if (p?.listed && !seen.has(p.device)) seen.set(p.device, { device: p.device, name: p.name, till: role === 'pos' });
+  }
+  return [...seen.values()];
+};
+export const isTillPrinter = (device, store = currentStore()) => printerHost(store, device)?.data.role === 'pos';
+// Sends slips (and the cashier's copy) to the tablet holding that printer; true when it printed them.
+export async function askPrinter(device, payload, store = currentStore(), ms = 8000) {
+  const host = printerHost(store, device);
+  if (!host) return false;
+  return !!(await host.timeout(ms).emitWithAck('slips.takeover', payload).catch(() => null))?.ok;
+}
 export const notifyOwnerOverview = () => { if (currentStore() === 'rairock') io.to('ambiente:admin').emit('stores.updated'); };
 
 // Only set TRUST_PROXY when running behind a hosting proxy (it supplies the real client IP and HTTPS).

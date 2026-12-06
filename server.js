@@ -62,7 +62,16 @@ io.on('connection', (socket) => {
   const { store } = socket.data, tellOwner = () => io.to(`${store}:admin`).emit('screens.updated', screenCounts(store));
   socket.join(`${store}:${socket.data.role}`);
   tellOwner();
-  socket.on('disconnect', tellOwner);
+  // A till or waiter tablet says which printer it holds, if any (see sharedPrinters in http.js).
+  const printersChanged = () => io.to(`${store}:pos`).to(`${store}:barista`).emit('printers.updated');
+  socket.on('printer.share', (info) => {
+    if (!['pos', 'barista'].includes(socket.data.role) || socket.data.mirror) return;
+    const device = typeof info?.device === 'string' ? info.device.slice(0, 64) : '', name = typeof info?.name === 'string' ? info.name.trim().slice(0, 40) : '';
+    const before = JSON.stringify(socket.data.printer ?? null);
+    socket.data.printer = device ? { device, name: name || 'Shared printer', listed: !!info.listed && !!name } : null;
+    if (JSON.stringify(socket.data.printer) !== before) printersChanged();
+  });
+  socket.on('disconnect', () => { tellOwner(); if (socket.data.printer?.listed) printersChanged(); });
 });
 
 // Close the database cleanly when stopped or restarted (npm run dev restarts on every edit),
