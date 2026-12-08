@@ -32,7 +32,8 @@ White Mocha|189,209,219
 Cafe Macchiato|189,209,219
 Flavoured Cappuccino|189,209,219
 Flavoured Latte|189,209,219
-Spiced Ambiente Christmas|16oz:229,20oz:249`],
+Spiced Ambiente Christmas|16oz:229,20oz:249
+Hot Spanish Latte|189,209,219`],
   ['Iced Coffee', '16oz,20oz', `
 Iced Latte|209,229
 Iced Cafe Mocha|209,229
@@ -40,14 +41,20 @@ Iced Coffee Vanilla|209,229
 Triple Chocolate Iced Coffee|209,229
 Iced Macchiato|209,229
 Iced Americano|199,209
-Mistletoe Christmas Special|219,239`],
+Mistletoe Christmas Special|219,239
+Iced Spanish Latte|209,229
+Iced Cappuccino|209,229`],
   ['Tea Drinks', '', `
 Hot Matcha Green Tea|209
-Iced Matcha Green Tea|209
+Iced Matcha Green Tea|16oz:209,20oz:239
 Hot Tea Regular|Option 1:129,Option 2:149
-Iced Tea|199
+Iced Tea|16oz:199,20oz:229
 Hot Kalamansi|189
-Iced Kalamansi|189`],
+Iced Kalamansi|16oz:189,20oz:219`],
+  ['Soft Drinks', '', `
+Bottled Water|50
+Coke Zero|140
+Coke Float|170`],
   ['Smoothies', '16oz,20oz', `
 Mango Banana|209,229
 Strawberry Banana|209,229

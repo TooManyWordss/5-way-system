@@ -60,6 +60,7 @@ Cafe Macchiato|Macchiato means coffee marked with milk; a traditional espresso m
 Flavoured Cappuccino|A cappuccino-style espresso drink with steamed milk, foam and an added flavor. The menu does not list the syrup choices, so confirm the available flavor before placing the order.
 Flavoured Latte|A milk-forward espresso latte with an added flavor, typically supplied by a syrup or sauce. The current flavor options and sweetness depend on the café and are not named on the menu.
 Spiced Ambiente Christmas|A seasonal hot coffee special with a spiced Christmas theme. Its listing identifies the drink category and available sizes, but not the spices, milk, syrups or espresso recipe.|Ask the barista for the current ingredients and flavor profile.
+Hot Spanish Latte|A hot latte sweetened the Spanish way, with condensed milk stirred into espresso and steamed milk. It is creamier and sweeter than a plain latte; the café's exact milk mix and sweetness are not specified.
 `],
   ['Iced Coffee', `
 Iced Latte|Espresso and cold milk served over ice. It has a smooth, milky coffee character; added syrup or sweetener depends on the house recipe.
@@ -69,6 +70,8 @@ Triple Chocolate Iced Coffee|An iced coffee special with a triple-chocolate them
 Iced Macchiato|An iced macchiato-style coffee, commonly prepared with milk and espresso over ice. Because iced macchiato recipes vary, the name does not confirm caramel, vanilla or a particular layered preparation.|Confirm the house syrup and milk recipe with the barista.
 Iced Americano|Espresso diluted with water and served cold over ice. It is a black coffee style with a clean, roasted flavor and no milk as part of the standard preparation.
 Mistletoe Christmas Special|A seasonal special listed under iced coffee. The menu does not disclose its flavoring, milk, garnish or coffee preparation, so these cannot be inferred from the Christmas-themed name.|Ask the barista for the current recipe and ingredients.
+Iced Spanish Latte|Espresso with condensed milk and cold milk, served over ice. Expect a sweet, creamy coffee with a caramel-like richness from the condensed milk; sweetness depends on the house recipe.
+Iced Cappuccino|An iced take on the cappuccino: espresso and cold milk over ice, often topped with cold milk foam. It is more coffee-forward than an iced latte; the café's foam and sweetener are not specified.
 `],
   ['Tea Drinks', `
 Hot Matcha Green Tea|A hot drink made with matcha, finely powdered green tea that is whisked into liquid rather than steeped and removed. Matcha has a grassy, earthy flavor; this listing does not specify whether the café uses water or milk.
@@ -77,6 +80,11 @@ Hot Tea Regular|A hot tea selection listed without a tea variety. The two menu o
 Iced Tea|Tea served chilled, usually over ice. The menu does not specify the tea variety, lemon flavoring, brewing method or whether it is sweetened.
 Hot Kalamansi|A warm calamansi citrus drink. Calamansi has a sharp, fragrant sourness often balanced with sweetener; the menu does not specify added honey, sugar or tea.
 Iced Kalamansi|A cold calamansi citrus drink with a bright, tart flavor. Sweetener level and whether it contains tea are not specified by the name.
+`],
+  ['Soft Drinks', `
+Bottled Water|Still drinking water served in its sealed bottle. The brand and bottle size depend on what the café stocks, so ask the staff if you need a particular one or want it chilled.
+Coke Zero|Coca-Cola Zero Sugar, the cola with no sugar, served in its can or bottle or poured over ice. It tastes close to regular Coke; the serving size depends on what the café stocks.
+Coke Float|Cola topped with a scoop of vanilla ice cream, so the ice cream foams and melts into the drink. It is a sweet, creamy treat; the café's ice cream and serving size are not specified.
 `],
   ['Smoothies', `
 Mango Banana|A smoothie combining mango's tropical sweetness with banana's mellow flavor and thick texture. The liquid base, fruit form and added sweetener are not specified.

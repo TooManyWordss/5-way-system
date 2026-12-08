@@ -671,3 +671,8 @@ body.kb-open .dialog-backdrop{bottom:var(--kb-h)}body.kb-open .toast{bottom:calc
 .join-tables .joined-note,.bill-out .joined-note{color:var(--joined);font-weight:600}
 .join-picks{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .r-section{margin-top:6px;border-bottom:1px dashed currentColor}
+/* The owner's drink and sizes editor. */
+.drink-sizes .size-rows{width:100%;border-collapse:collapse}
+.drink-sizes .size-rows th{text-align:left;font-size:.85rem;color:var(--muted);padding:4px}
+.drink-sizes .size-rows td{padding:4px}
+.drink-sizes .size-rows input[type=number],.drink-sizes .size-rows td:first-child input{width:100%;min-width:70px}

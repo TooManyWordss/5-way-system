@@ -294,6 +294,53 @@ export function registerDining({ app, db, requireRole, currentStore, broadcast, 
     broadcast(['pos', 'barista', 'admin']).emit('menu.updated'); announce(); res.json({ ok: true });
   }));
 
+  // The owner edits a drink and its sizes together: each size is its own menu item, "Iced Latte (16oz)", so the
+  // right price reaches the cart and receipt, and the till shows them on one card. Sizes can be renamed, repriced,
+  // marked sold out, added or taken off (a size taken off is retired, not deleted, so old receipts keep it).
+  // A drink with one size and no size name is a plain item. Every change can be undone from the history.
+  const VARIANT = /^(.*\S)\s*\(([^()]+)\)\s*$/, baseOf = (n) => n.match(VARIANT)?.[1] ?? n;
+  app.put('/api/dining/menu-sizes', requireRole('admin'), handle((req, res) => {
+    const p = req.body ?? {};
+    const name = text(p.name, 'drink name', 100), category = text(p.category, 'category', 80);
+    const oldName = typeof p.oldName === 'string' && p.oldName.trim() ? p.oldName.trim() : null, oldCategory = typeof p.oldCategory === 'string' && p.oldCategory.trim() ? p.oldCategory.trim() : category;
+    if (/[()]/.test(name)) throw new DiningError('Leave brackets out of the drink name; sizes are added after it');
+    if (!Array.isArray(p.sizes) || !p.sizes.length || p.sizes.length > 8) throw new DiningError('Give the drink 1 to 8 sizes');
+    const rows = p.sizes.map((s) => ({ id: Number.isInteger(s?.id) ? s.id : null, size: typeof s?.size === 'string' ? s.size.trim() : '', price: integer(s?.price_cents, 'price', 1, 100000000), available: s?.available !== false }));
+    if (rows.length > 1 && rows.some((r) => !r.size)) throw new DiningError('Name every size (for example 16oz)');
+    if (rows.some((r) => r.size.length > 16 || /[()]/.test(r.size))) throw new DiningError('Size names are up to 16 characters, without brackets');
+    if (new Set(rows.map((r) => r.size.toLowerCase())).size !== rows.length) throw new DiningError('Each size can be listed once');
+    const fullName = (r) => r.size ? `${name} (${r.size})` : name;
+    const live = (cat) => db.prepare("SELECT * FROM menu_items WHERE active = 1 AND status = 'approved' AND category = ? COLLATE NOCASE").all(cat);
+    // The sizes of the drink being edited (none for a new drink).
+    const current = oldName ? live(oldCategory).filter((m) => baseOf(m.name).toLowerCase() === oldName.toLowerCase()) : [];
+    if (oldName && !current.length) throw new DiningError('That drink is no longer on the menu; reload before saving', 409);
+    if (rows.some((r) => r.id && !current.some((m) => m.id === r.id))) throw new DiningError('This drink changed; reload before saving', 409);
+    const mine = new Set(current.map((m) => m.id));
+    if (live(category).some((m) => !mine.has(m.id) && baseOf(m.name).toLowerCase() === name.toLowerCase())) throw new DiningError(`${name} is already on the menu in ${category}`, 409);
+    const kitchen = typeof p.sends_to_kitchen === 'boolean' ? Number(p.sends_to_kitchen) : current[0]?.sends_to_kitchen ?? 1;
+    const now = new Date().toISOString(), snap = (id) => db.prepare('SELECT * FROM menu_items WHERE id = ?').get(id);
+    transaction(() => {
+      for (const r of rows) {
+        const old = r.id ? current.find((m) => m.id === r.id) : null, off = r.available ? null : old?.unavailable_since ?? now;
+        if (old) {
+          db.prepare('UPDATE menu_items SET name = ?, category = ?, price_cents = ?, sends_to_kitchen = ?, unavailable_since = ?, version = version + 1 WHERE id = ?').run(fullName(r), category, r.price, kitchen, off, old.id);
+          recordBusiness(req, 'menu', old.id, old, snap(old.id));
+        } else {
+          const id = Number(db.prepare(`INSERT INTO menu_items (name, category, price_cents, sends_to_kitchen, status, requested_by, requested_at, reviewed_at, description, unavailable_since)
+            VALUES (?, ?, ?, ?, 'approved', 'admin', ?, ?, ?, ?)`).run(fullName(r), category, r.price, kitchen, now, now, current[0]?.description ?? null, off).lastInsertRowid);
+          recordBusiness(req, 'menu', id, null, snap(id));
+        }
+      }
+      for (const m of current) if (!rows.some((r) => r.id === m.id)) {
+        db.prepare('UPDATE menu_items SET active = 0, version = version + 1 WHERE id = ?').run(m.id);
+        recordBusiness(req, 'menu', m.id, m, snap(m.id));
+      }
+      const peso = (c) => `₱${(c / 100).toFixed(2)}`;
+      logActivity(req, oldName ? 'menu.edited' : 'menu.added', `${oldName ? 'Updated' : 'Added'} ${name} (${category}): ${rows.map((r) => `${r.size || 'one size'} ${peso(r.price)}${r.available ? '' : ' sold out'}`).join(', ')}${current.filter((m) => !rows.some((r) => r.id === m.id)).map((m) => ` · took off ${m.name}`).join('')}`);
+    });
+    broadcast(['pos', 'barista', 'admin']).emit('menu.updated'); announce(); res.json({ ok: true });
+  }));
+
   // Existing counter sales and stock tools gain compensating undo without changing their contracts.
   const businessSnapshot = (kind, id) => kind === 'order' ? loadOrder(id) : kind === 'event-visibility' ? { hidden: JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'hidden_events'").get()?.value ?? '[]') } : db.prepare(`SELECT * FROM ${kind === 'stock' ? 'inventory_items' : kind === 'event' ? 'events' : 'menu_items'} WHERE id = ?`).get(id) ?? null;
   function recordBusiness(req, kind, id, before, after) {

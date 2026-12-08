@@ -36,6 +36,25 @@ if (menuVersion !== 'ambiente-2026-10-complete') {
     throw error;
   }
 }
+// New drinks (Dec 8, 2026): Iced Tea, Iced Matcha and Iced Kalamansi become their 16oz size (keeping their IDs and
+// sales) and gain a 20oz; the Spanish lattes, Iced Cappuccino and the soft drinks join the menu.
+if (getSetting('menu_drinks_version', '') !== '2026-12-08') {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const sized = db.prepare("UPDATE menu_items SET name = ? WHERE name = ? AND category = 'Tea Drinks' AND active = 1 AND status = 'approved'");
+    for (const drink of ['Iced Tea', 'Iced Matcha Green Tea', 'Iced Kalamansi']) sized.run(`${drink} (16oz)`, drink);
+    const exists = db.prepare("SELECT id FROM menu_items WHERE name = ? COLLATE NOCASE AND category = ? COLLATE NOCASE AND active = 1 AND status = 'approved'");
+    const insert = db.prepare('INSERT INTO menu_items (name, category, price_cents, sends_to_kitchen) VALUES (?, ?, ?, ?)');
+    const added = ['Iced Tea (20oz)', 'Iced Matcha Green Tea (20oz)', 'Iced Kalamansi (20oz)', 'Hot Spanish Latte (12oz)', 'Hot Spanish Latte (16oz)', 'Hot Spanish Latte (20oz)',
+      'Iced Spanish Latte (16oz)', 'Iced Spanish Latte (20oz)', 'Iced Cappuccino (16oz)', 'Iced Cappuccino (20oz)', 'Bottled Water', 'Coke Zero', 'Coke Float'];
+    for (const item of menuCatalog) if (added.includes(item.name) && !exists.get(item.name, item.category)) insert.run(item.name, item.category, item.priceCents, item.sendsToKitchen);
+    setSetting('menu_drinks_version', '2026-12-08');
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
 // Steaks sold by weight (Oct 29, 2026): the Wagyu drops "(per gram)" from its name, keeping its ID.
 if (getSetting('menu_weights_version', '') !== '2026-10-29') {
   db.exec('BEGIN IMMEDIATE');
