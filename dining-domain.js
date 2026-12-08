@@ -96,6 +96,17 @@ export const paymentLabel = (method) => method === 'card' ? 'Card' : method === 
 // The number on the card slip or in the payment app, which every payment other than cash must have. Null if it isn't usable.
 export const paymentReference = (value) => { const ref = String(value ?? '').trim(); return /^[A-Za-z0-9][A-Za-z0-9 -]{3,39}$/.test(ref) ? ref : null; };
 export const NEEDS_REFERENCE = 'Enter the reference number from the card slip or payment app';
+// Joined tables pay one bill: their items, table by table, for the bill and the receipt. Null for one table.
+export function tableSections(orders) {
+  const sections = [];
+  for (const o of orders) {
+    const name = o.table_name ?? 'Takeout';
+    let section = sections.find((x) => x.table_name === name);
+    if (!section) sections.push(section = { table_name: name, items: [] });
+    section.items.push(...(o.items ?? []).filter((i) => i.qty > 0));
+  }
+  return sections.length > 1 ? sections.sort((a, b) => a.table_name.localeCompare(b.table_name, undefined, { numeric: true })) : null;
+}
 export function tableBill(orders, discount, taxRate = 0) {
   const bill = totals({ discount, submissions: orders.map(o => ({ lines: o.items })) }, taxRate);
   let discountLeft = bill.discount_cents, taxLeft = bill.tax_cents;

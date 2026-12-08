@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { discountLines, paymentLabel, paymentReference, tableBill } from '../../../dining-domain.js';
+import { discountLines, paymentLabel, paymentReference, tableBill, tableSections } from '../../../dining-domain.js';
 import DiscountEditor from '../discount-editor';
 import { api } from '../shared/api';
 import { money, rid, time } from '../shared/format';
@@ -11,24 +11,26 @@ import { useCodeRequired } from '../shared/hooks';
 export type TableReceipt = Record<string, any>;
 // A payment taken while the till was offline, kept on the tablet until it can be sent.
 export type OfflinePayment = { tableId: number; body: Record<string, any>; receipt: TableReceipt };
-export function billReceipt(table: DiningTable, orders: Order[], discount: any, taxRate: number): TableReceipt {
-  const bill = tableBill(orders, discount, taxRate);
-  return { heading: 'BILL - NOT YET PAID', receipt_label: orders.filter(o => !o.offline).map(o => o.receipt_label).join(', '), station: 'cashier', table_name: table.name, guests: table.party?.guests ?? null, created_at: new Date().toISOString(), items: orders.flatMap(o => o.items.filter(i => i.qty > 0)), subtotal_cents: bill.subtotal_cents, discount_cents: bill.discount_cents, tax_cents: bill.tax_cents, total_cents: bill.total_cents, discount_json: JSON.stringify(discount) };
+// Joined tables are billed together: every table's orders, named "C-1 + C-2", with their items table by table.
+export const billName = (table: DiningTable) => table.group ? table.group.tables.map(t => t.name).join(' + ') : table.name;
+export function billReceipt(table: DiningTable, orders: Order[], discount: any, taxRate: number, together: DiningTable[] = [table]): TableReceipt {
+  const bill = tableBill(orders, discount, taxRate), guests = together.reduce((n, t) => n + (t.party?.guests ?? 0), 0);
+  return { heading: 'BILL - NOT YET PAID', receipt_label: orders.filter(o => !o.offline).map(o => o.receipt_label).join(', '), station: 'cashier', table_name: billName(table), guests: guests || null, sections: tableSections(orders), created_at: new Date().toISOString(), items: orders.flatMap(o => o.items.filter(i => i.qty > 0)), subtotal_cents: bill.subtotal_cents, discount_cents: bill.discount_cents, tax_cents: bill.tax_cents, total_cents: bill.total_cents, discount_json: JSON.stringify(discount) };
 }
 
 // Bill out: what the table ordered, any discount (seniors and PWDs by group share), the cash, and the receipt.
 // Without a connection it bills from the copy on this tablet, and the payment sends by itself later.
-export function BillOut({ table, taxRate, onClose, onPrintBill, onPaid, onPaidOffline, onFree }: { table: DiningTable; taxRate: number; onClose: () => void; onPrintBill: (r: TableReceipt) => void; onPaid: (r: TableReceipt) => void; onPaidOffline: (p: OfflinePayment) => void; onFree: (staffCode: string) => void }) {
+export function BillOut({ table, together = [table], taxRate, onClose, onPrintBill, onPaid, onPaidOffline, onFree }: { table: DiningTable; together?: DiningTable[]; taxRate: number; onClose: () => void; onPrintBill: (r: TableReceipt) => void; onPaid: (r: TableReceipt) => void; onPaidOffline: (p: OfflinePayment) => void; onFree: (staffCode: string) => void }) {
   const [orders, setOrders] = useState<Order[] | null>(null), [error, setError] = useState(''), [discount, setDiscount] = useState<any>(null), [discountOpen, setDiscountOpen] = useState(false);
   const [cash, setCash] = useState(''), [saving, setSaving] = useState(false), [billId] = useState(rid), [offline, setOffline] = useState(false), [payBy, setPayBy] = useState<PayMethod>(table.party?.bill_pay_by ?? 'cash'), [reference, setReference] = useState('');
   // Every bill out is signed with the cashier's own staff code, once the owner has given cashiers codes.
   const needCode = useCodeRequired(), [code, setCode] = useState(''), coded = !needCode || code.length >= 4;
   // Orders saved on this tablet while offline aren't on the server yet, but they're on the bill.
-  const saved = table.party?.orders?.filter(o => o.offline) ?? [];
+  const saved = together.flatMap(t => t.party?.orders?.filter(o => o.offline) ?? []), copies = together.flatMap(t => t.party?.orders ?? []), name = billName(table), joined = together.length > 1;
   useEffect(() => {
     api<{ orders: Order[] }>(`/api/tables/${table.id}/bill`, { timeoutMs: 10_000 }).then(r => setOrders([...r.orders, ...saved])).catch(e => {
       if ((e as { status?: number }).status) setError((e as Error).message);
-      else if (table.party?.orders) { setOrders(table.party.orders); setOffline(true); }
+      else if (copies.length) { setOrders(copies); setOffline(true); }
       else setError('No connection, and this tablet has no copy of this bill yet. Try again when the connection is back.');
     });
   }, [table.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -39,7 +41,7 @@ export function BillOut({ table, taxRate, onClose, onPrintBill, onPaid, onPaidOf
     if (!bill || !covered || !coded || saving) return;
     setSaving(true); setError('');
     const body = { billId, discount, paymentMethod: payBy, paymentReference: card ? reference.trim() : null, cashTenderedCents: card ? null : paid, totalCents: total, paidAt: new Date().toISOString(), ...(needCode ? { staffCode: code } : {}) };
-    const later = () => onPaidOffline({ tableId: table.id, body, receipt: { ...billReceipt(table, orders!, discount, taxRate), heading: undefined, offline: true, payment_method: payBy, payment_reference: card ? reference.trim() : null, cash_tendered_cents: card ? null : paid, change_cents: card ? null : change } });
+    const later = () => onPaidOffline({ tableId: table.id, body, receipt: { ...billReceipt(table, orders!, discount, taxRate, together), heading: undefined, offline: true, payment_method: payBy, payment_reference: card ? reference.trim() : null, cash_tendered_cents: card ? null : paid, change_cents: card ? null : change } });
     // A bill with orders still waiting to send is paid after them, in the order they were taken.
     if (offline || saved.length) return later();
     try {
@@ -51,15 +53,15 @@ export function BillOut({ table, taxRate, onClose, onPrintBill, onPaid, onPaidOf
       setError(err.message); setSaving(false);
     }
   }
-  if (discountOpen && bill) return <Dialog title={`Discount · ${table.name}`} onClose={() => setDiscountOpen(false)}><DiscountEditor discount={discount} guests={table.party?.guests} subtotal={bill.subtotal_cents} taxRate={taxRate} onClose={() => setDiscountOpen(false)} onSave={d => { setDiscount(d); setDiscountOpen(false); }}/></Dialog>;
-  return <Dialog title={`Bill out · ${table.name}`} onClose={onClose}>
+  if (discountOpen && bill) return <Dialog title={`Discount · ${table.name}`} onClose={() => setDiscountOpen(false)}><DiscountEditor discount={discount} guests={together.reduce((n, t) => n + (t.party?.guests ?? 0), 0) || table.party?.guests} subtotal={bill.subtotal_cents} taxRate={taxRate} onClose={() => setDiscountOpen(false)} onSave={d => { setDiscount(d); setDiscountOpen(false); }}/></Dialog>;
+  return <Dialog title={`Bill out · ${name}`} onClose={onClose}>
     <div className="bill-out">
-      <p className="hint">{table.party ? `${table.party.guests ? `${table.party.guests} guests · ` : ''}seated ${time(table.party.seated_at)}` : ''}</p>
+      {joined ? <p className="hint joined-note">Joined tables · one bill for {name}</p> : <p className="hint">{table.party ? `${table.party.guests ? `${table.party.guests} guests · ` : ''}seated ${time(table.party.seated_at)}` : ''}</p>}
       {!orders && !error && <p className="hint">Opening the bill…</p>}
       {offline && <p className="status warn">No connection: this is the bill saved on this tablet. Take the payment as usual; it sends by itself when the connection is back.</p>}
-      {orders && !orders.length && <><p className="confirm-text">{table.name} has nothing left to pay.</p>{needCode && <StaffCode value={code} onChange={setCode}/>}<div className="sheet-actions"><button className="btn" onClick={onClose}>Close</button><button className="btn primary" disabled={!coded} onClick={() => onFree(code)}>Free the table</button></div></>}
+      {orders && !orders.length && <><p className="confirm-text">{name} has nothing left to pay.</p>{needCode && <StaffCode value={code} onChange={setCode}/>}<div className="sheet-actions"><button className="btn" onClick={onClose}>Close</button><button className="btn primary" disabled={!coded} onClick={() => onFree(code)}>Free the table</button></div></>}
       {orders && orders.length > 0 && bill && <>
-        <ul className="bill-orders">{orders.map(o => <li key={o.id}><div className="bill-order-head"><strong>#{o.receipt_label}</strong><span>{time(o.created_at)}</span></div>
+        <ul className="bill-orders">{orders.map(o => <li key={o.id}><div className="bill-order-head"><strong>{joined && `${o.table_name} · `}#{o.receipt_label}</strong><span>{time(o.created_at)}</span></div>
           {o.items.filter(i => i.qty > 0).map(i => <div className="bill-line" key={i.id}><span>{i.qty} × {i.name}{i.note && <small className="line-note-text">{i.note}</small>}</span><span>{money(i.qty * (i.unit_price_cents ?? 0))}</span></div>)}</li>)}</ul>
         <dl className="totals">
           <dt>Subtotal</dt><dd>{money(bill.subtotal_cents)}</dd>
@@ -70,7 +72,7 @@ export function BillOut({ table, taxRate, onClose, onPrintBill, onPaid, onPaidOf
         <div className="bill-tools">
           <button className="btn" onClick={() => setDiscountOpen(true)}>{discount ? `Discount · ${discount.label || 'Other'}` : 'Discount (Senior / PWD)'}</button>
           {discount && <button className="link" onClick={() => setDiscount(null)}>Remove discount</button>}
-          <button className="btn" onClick={() => onPrintBill(billReceipt(table, orders, discount, taxRate))}>Print bill</button>
+          <button className="btn" onClick={() => onPrintBill(billReceipt(table, orders, discount, taxRate, together))}>Print bill</button>
         </div>
         <div className="pay-area">
           {table.party?.bill_pay_by && <p className="hint">The waiter says they’ll pay by {paymentLabel(table.party.bill_pay_by)}.</p>}

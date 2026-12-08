@@ -1,5 +1,6 @@
 import { answeringScreens, askPrinter, askScreens, handToTill, io } from '../core/http.js';
 import { currentStore } from '../core/config.js';
+import { cashierCopyOn } from '../core/settings.js';
 
 // A waiter's order, once it's saved: the drink slip, and the food slip when no kitchen screen is up to print it,
 // plus the cashier's copy of the whole order (food and drinks with their totals). Each slip goes to the tablet holding that station's printer, and the cashier's copy to the tablet holding the
@@ -12,10 +13,11 @@ export async function printWaiterSlips(order, store = currentStore()) {
     prep, label: order.receipt_label ?? String(order.receipt_no), table_name: order.table_name ?? null, guests: order.guests ?? null,
     created_at: order.created_at, items: lines(prep).map((i) => ({ qty: i.qty, name: i.name, note: i.note || null })),
   }));
-  let copy = { ...order, label: order.receipt_label ?? String(order.receipt_no) };
+  // The cashier can turn the cashier's copy off (Printers on the till).
+  let copy = cashierCopyOn() ? { ...order, label: order.receipt_label ?? String(order.receipt_no) } : undefined;
   const left = [];
   for (const slip of slips) if (!(await askPrinter(slip.prep, { slips: [slip] }, store))) left.push(slip);
-  const copyDone = await askPrinter('cashier', { slips: [], copy }, store);
+  const copyDone = !copy || await askPrinter('cashier', { slips: [], copy }, store);
   slips = left;
   if (copyDone && !slips.length) return;
   if (copyDone) copy = undefined;

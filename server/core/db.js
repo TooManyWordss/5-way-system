@@ -290,6 +290,8 @@ addMissingColumns('floor_tables', {
   bill_requested_by: 'TEXT',
   bill_pay_by: 'TEXT',       // how the waiter says they'll pay: cash | card | qr (the cashier can still change it)
 });
+// Tables joined for one bill (a family over several tables) share a group number; cleared when they pay.
+addMissingColumns('floor_tables', { join_group: 'INTEGER' });
 // Each staff member's own code, set by the owner: typed with each bill out, order or stock change, it says who did it.
 addMissingColumns('staff', { code_hash: 'TEXT' });
 addMissingColumns('orders', { billed_by_name: 'TEXT' }); // the cashier whose code billed the table out

@@ -5,21 +5,36 @@ import { db } from '../core/db.js';
 import { resized, tableSize } from './seed.js';
 import { attachItems, logActivity, saleTime } from '../sales/orders.js';
 import { app, notifyOwnerOverview, storeBroadcast } from '../core/http.js';
-import { NEEDS_REFERENCE, paymentLabel, paymentMethod, paymentReference, tableBill } from '../../dining-domain.js';
+import { NEEDS_REFERENCE, paymentLabel, paymentMethod, paymentReference, tableBill, tableSections } from '../../dining-domain.js';
 import { getSetting, setSetting } from '../core/settings.js';
 
 // ---------- Tables ----------
 
 // Orders for a table that hasn't billed out yet: today's, and any still unpaid. A paid party left open
 // overnight doesn't keep the table busy the next day, but an unpaid bill stays until it's paid.
+// `tableId` is one table or several (joined tables).
 export function openTableOrders(tableId = null) {
-  const [from] = dayRange();
+  const [from] = dayRange(), ids = tableId == null ? null : [].concat(tableId);
   return db.prepare(
     `SELECT * FROM orders WHERE table_id IS NOT NULL AND billed_out_at IS NULL
        AND (status IN ('open', 'held') OR (status = 'paid' AND created_at >= ?))
-       ${tableId ? 'AND table_id = ?' : ''} ORDER BY created_at, id`
-  ).all(...(tableId ? [from, tableId] : [from]));
+       ${ids ? `AND table_id IN (${ids.map(() => '?').join(', ')})` : ''} ORDER BY created_at, id`
+  ).all(from, ...(ids ?? []));
 }
+
+// ---------- Joined tables ----------
+// A family sitting over several tables can pay one bill: the cashier or a waiter joins the tables. Each table keeps
+// its own orders (the kitchen still sees which table), but Bill out on any of them bills them all together, and
+// paying frees them all. A free table can be joined too, for guests still coming. Unjoin splits a table off again.
+export function groupIds(tableId) {
+  const t = db.prepare('SELECT id, join_group FROM floor_tables WHERE id = ?').get(Number(tableId));
+  if (!t) return [];
+  if (!t.join_group) return [t.id];
+  return db.prepare('SELECT id FROM floor_tables WHERE join_group = ? AND active = 1 ORDER BY id').all(t.join_group).map((r) => r.id);
+}
+const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+export const groupName = (ids) => ids.map((id) => db.prepare('SELECT name FROM floor_tables WHERE id = ?').get(id)?.name).filter(Boolean).sort(byName).join(' + ');
+const setGroup = (ids, group) => { const set = db.prepare('UPDATE floor_tables SET join_group = ? WHERE id = ?'); for (const id of ids) set.run(group, id); };
 
 // Each party carries its unpaid orders with their items, so a till that loses its connection can still bill it out.
 export function diningTables() {
@@ -36,8 +51,12 @@ export function diningTables() {
     if (o.status === 'open') party.orders.push(unpaid.find((u) => u.id === o.id));
     open.set(o.table_id, party);
   }
-  return db.prepare('SELECT * FROM floor_tables WHERE active = 1 ORDER BY id').all()
-    .map(({ bill_requested_at, bill_requested_by, bill_pay_by, ...t }) => ({ ...t, party: open.has(t.id) ? { ...open.get(t.id), bill_requested_at, bill_requested_by, bill_pay_by } : null }));
+  const rows = db.prepare('SELECT * FROM floor_tables WHERE active = 1 ORDER BY id').all();
+  const members = (g) => rows.filter((r) => r.join_group === g).map((r) => ({ id: r.id, name: r.name })).sort((a, b) => byName(a.name, b.name));
+  return rows.map(({ bill_requested_at, bill_requested_by, bill_pay_by, join_group, ...t }) => {
+    const group = join_group ? members(join_group) : [];
+    return { ...t, group: group.length > 1 ? { id: join_group, tables: group } : null, party: open.has(t.id) ? { ...open.get(t.id), bill_requested_at, bill_requested_by, bill_pay_by } : null };
+  });
 }
 
 export const announceTables = () => storeBroadcast(['pos', 'barista', 'kitchen', 'admin']).emit('tables.updated');
@@ -66,13 +85,41 @@ app.put('/api/admin/floor', (req, res) => {
 });
 
 const clearBillRequest = (tableId) => db.prepare('UPDATE floor_tables SET bill_requested_at = NULL, bill_requested_by = NULL, bill_pay_by = NULL WHERE id = ?').run(tableId);
+// Paid and gone: the tables' bill requests clear and joined tables come apart.
+const freeGroup = (ids) => { for (const id of ids) clearBillRequest(id); if (ids.length > 1) setGroup(ids, null); };
+const tableRow = (id) => db.prepare('SELECT * FROM floor_tables WHERE id = ? AND active = 1').get(Number(id));
+
+app.post('/api/tables/:id/join', requireRole(...SELLERS), (req, res) => {
+  const first = tableRow(req.params.id);
+  if (!first) return res.status(404).json({ error: 'Table not found' });
+  const others = Array.isArray(req.body?.tableIds) ? [...new Set(req.body.tableIds.map(Number))].filter((id) => id !== first.id) : [];
+  if (!others.length || others.length > 30) return res.status(400).json({ error: 'Choose the tables to join' });
+  if (others.some((id) => !tableRow(id))) return res.status(404).json({ error: 'Table not found' });
+  const members = [...new Set([first.id, ...others].flatMap(groupIds))].sort((a, b) => a - b);
+  setGroup(members, members[0]);
+  const name = groupName(members);
+  logActivity(req, 'tables.joined', `Joined ${name} for one bill`);
+  res.locals.codeDetail = `Joined ${name}`;
+  announceTables();
+  res.json({ ok: true, message: `${name} joined · one bill` });
+});
+app.post('/api/tables/:id/unjoin', requireRole(...SELLERS), (req, res) => {
+  const table = tableRow(req.params.id);
+  if (!table?.join_group) return res.status(409).json({ error: `${table?.name ?? 'That table'} isn’t joined to another table` });
+  const rest = groupIds(table.id).filter((id) => id !== table.id);
+  setGroup(rest.length > 1 ? [table.id] : [table.id, ...rest], null);
+  logActivity(req, 'tables.unjoined', `${table.name} taken off the joined bill with ${groupName(rest)}`);
+  res.locals.codeDetail = `Unjoined ${table.name} from ${groupName(rest)}`;
+  announceTables();
+  res.json({ ok: true, message: `${table.name} is on its own bill again` });
+});
 
 // A waiter asks for a table's bill, saying whether they'll pay by cash or card. The cashier's till shows the
 // request and opens Bill out with that method picked; the cashier takes the payment (the waiter can't). The request clears once they pay, or when the cashier dismisses it.
 app.post('/api/tables/:id/request-bill', requireRole(...SELLERS), (req, res) => {
   const table = db.prepare('SELECT * FROM floor_tables WHERE id = ? AND active = 1').get(Number(req.params.id));
   if (!table) return res.status(404).json({ error: 'Table not found' });
-  if (!openTableOrders(table.id).some((o) => o.status === 'open')) return res.status(409).json({ error: `${table.name} has nothing to pay` });
+  if (!openTableOrders(groupIds(table.id)).some((o) => o.status === 'open')) return res.status(409).json({ error: `${table.name} has nothing to pay` });
   const by = req.staff?.name ?? (req.role === 'barista' ? 'Waiter' : 'Cashier'), payBy = paymentMethod(req.body?.paymentMethod);
   db.prepare('UPDATE floor_tables SET bill_requested_at = COALESCE(bill_requested_at, ?), bill_requested_by = COALESCE(bill_requested_by, ?), bill_pay_by = ? WHERE id = ?').run(new Date().toISOString(), by, payBy, table.id);
   logActivity(req, 'table.bill_requested', `${by} asked for ${table.name}'s bill (paying by ${paymentLabel(payBy)})`);
@@ -81,7 +128,7 @@ app.post('/api/tables/:id/request-bill', requireRole(...SELLERS), (req, res) => 
   res.json({ ok: true });
 });
 app.delete('/api/tables/:id/request-bill', requireRole('pos'), (req, res) => {
-  clearBillRequest(Number(req.params.id));
+  for (const id of groupIds(req.params.id)) clearBillRequest(id);
   announceTables();
   res.json({ ok: true });
 });
@@ -90,8 +137,9 @@ app.delete('/api/tables/:id/request-bill', requireRole('pos'), (req, res) => {
 app.post('/api/tables/:id/bill-out', requireRole('pos'), (req, res) => {
   const table = db.prepare('SELECT * FROM floor_tables WHERE id = ?').get(Number(req.params.id));
   if (!table) return res.status(404).json({ error: 'Table not found' });
-  const open = openTableOrders(table.id);
-  if (!open.length) return res.status(409).json({ error: `${table.name} is already free` });
+  const ids = groupIds(table.id), open = openTableOrders(ids);
+  if (!open.length) { if (ids.length > 1) { freeGroup(ids); announceTables(); return res.json({ ok: true }); } return res.status(409).json({ error: `${table.name} is already free` }); }
+  table.name = groupName(ids);
   if (open.some((o) => o.status === 'held')) return res.status(409).json({ error: `${table.name} has a waiter’s order waiting for approval. Approve or reject it first.` });
   const unpaid = open.filter((o) => o.status === 'open');
   if (unpaid.length) return res.status(409).json({ error: `${table.name} still owes ${money(unpaid.reduce((n, o) => n + o.total_cents, 0))}. Take their payment first.` });
@@ -101,7 +149,7 @@ app.post('/api/tables/:id/bill-out', requireRole('pos'), (req, res) => {
   try {
     const mark = db.prepare('UPDATE orders SET billed_out_at = ?, billed_by_name = COALESCE(billed_by_name, ?) WHERE id = ?');
     for (const o of open) mark.run(now, req.staff?.name ?? null, o.id);
-    clearBillRequest(table.id);
+    freeGroup(ids);
     logActivity(req, 'table.billed_out',
       `${table.name} billed out after ${stay} min · ${open.map((o) => `#${receiptLabel(o)}`).join(', ')} · ${money(open.reduce((n, o) => n + o.total_cents, 0))}`);
     db.exec('COMMIT');
@@ -117,7 +165,8 @@ app.post('/api/tables/:id/bill-out', requireRole('pos'), (req, res) => {
 app.get('/api/tables/:id/bill', requireRole(...SELLERS), (req, res) => {
   const table = db.prepare('SELECT * FROM floor_tables WHERE id = ?').get(Number(req.params.id));
   if (!table) return res.status(404).json({ error: 'Table not found' });
-  res.json({ table, orders: attachItems(openTableOrders(table.id).filter((o) => o.status === 'open')) });
+  const ids = groupIds(table.id);
+  res.json({ table, joined: ids.length > 1 ? groupName(ids) : null, orders: attachItems(openTableOrders(ids).filter((o) => o.status === 'open')) });
 });
 
 // A table's orders paid together, as one receipt.
@@ -125,9 +174,11 @@ export function paidBill(billId) {
   const orders = attachItems(db.prepare('SELECT * FROM orders WHERE bill_id = ? ORDER BY id').all(billId));
   if (!orders.length) return null;
   const sum = (key) => orders.reduce((n, o) => n + (o[key] ?? 0), 0), first = orders[0];
-  const discount = JSON.parse(first.discount_json ?? 'null');
+  const discount = JSON.parse(first.discount_json ?? 'null'), sections = tableSections(orders);
+  // Joined tables: each table's guests, added up.
+  const guests = [...new Set(orders.map((o) => o.table_name))].reduce((n, name) => n + Math.max(...orders.filter((o) => o.table_name === name).map((o) => o.guests ?? 0)), 0);
   return {
-    bill_id: billId, station: first.station, table_id: first.table_id, table_name: first.table_name, guests: Math.max(...orders.map((o) => o.guests ?? 0)) || null,
+    bill_id: billId, station: first.station, table_id: first.table_id, table_name: sections ? sections.map((s) => s.table_name).join(' + ') : first.table_name, guests: guests || null, sections,
     created_at: first.paid_at, staff_name: orders.at(-1).staff_name, labels: orders.map((o) => receiptLabel(o)), order_ids: orders.map((o) => o.id),
     items: orders.flatMap((o) => o.items), subtotal_cents: sum('subtotal_cents'), discount_cents: sum('discount_cents'), tax_cents: sum('tax_cents'), total_cents: sum('total_cents'),
     discount_json: JSON.stringify(discount?.kind === 'fixed' ? { ...discount, value: sum('discount_cents') } : discount),
@@ -150,7 +201,8 @@ app.post('/api/tables/:id/pay', requireRole('pos'), (req, res) => {
   // A retry of a payment already taken: return it instead of charging twice.
   const done = paidBill(billId);
   if (done) return res.json(done);
-  const open = openTableOrders(table.id), unpaid = attachItems(open.filter((o) => o.status === 'open'));
+  const ids = groupIds(table.id), open = openTableOrders(ids), unpaid = attachItems(open.filter((o) => o.status === 'open'));
+  if (ids.length > 1) table.name = groupName(ids);
   if (!unpaid.length) return res.status(409).json({ error: `${table.name} has nothing left to pay` });
   const discount = currentStore() === 'ambiente' ? req.body?.discount ?? null : null;
   let bill;
@@ -171,7 +223,7 @@ app.post('/api/tables/:id/pay', requireRole('pos'), (req, res) => {
     for (const o of bill.orders) pay.run(o.subtotal_cents, o.discount_cents, o.tax_cents, o.total_cents, JSON.stringify(o.discount), cash, change, paidBy, reference, req.staff?.name ?? null, billId, now, o.id);
     const free = db.prepare('UPDATE orders SET billed_out_at = ? WHERE id = ?');
     for (const o of open) free.run(now, o.id);
-    clearBillRequest(table.id);
+    freeGroup(ids);
     const stay = Math.round((Date.parse(now) - Date.parse(open[0].seated_at ?? open[0].created_at)) / 60000);
     logActivity(req, 'table.paid', `${table.name} paid ${money(bill.total_cents)}${bill.discount_cents ? ` (discount ${money(bill.discount_cents)})` : ''} ${paidBy === 'cash' ? `in cash, change ${money(change)}` : `by ${paymentLabel(paidBy)}, ref ${reference}`}, and billed out after ${stay} min · ${unpaid.map((o) => `#${receiptLabel(o)}`).join(', ')}`);
     db.exec('COMMIT');

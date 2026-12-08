@@ -660,3 +660,14 @@ body.kb-open .dialog-backdrop{bottom:var(--kb-h)}body.kb-open .toast{bottom:calc
 .printer-chip .pc-where,.printer-chip .pc-name{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .printer-chip .pc-name::before{content:"· "}
 .printer-chip.off .pc-where{color:var(--danger)}
+/* Tables joined for one bill: a blue dashed ring and a dashed line between them. */
+:root{--joined:#2f6db3}
+@media(prefers-color-scheme:dark){:root{--joined:#7fb0ea}}
+.fm-join line{stroke:var(--joined);stroke-width:5;stroke-dasharray:12 9;stroke-linecap:round;opacity:.85}
+.fm-table.joined .fm-top{stroke:var(--joined);stroke-width:4;stroke-dasharray:9 6}
+.fm-table.joined.selected .fm-top{stroke:var(--text);stroke-dasharray:none}
+.fm-swatch.joined{background:var(--surface-2);border:2px dashed var(--joined)}
+.join-tables{display:grid;gap:8px;margin:8px 0}
+.join-tables .joined-note,.bill-out .joined-note{color:var(--joined);font-weight:600}
+.join-picks{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.r-section{margin-top:6px;border-bottom:1px dashed currentColor}

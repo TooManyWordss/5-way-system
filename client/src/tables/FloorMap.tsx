@@ -40,9 +40,12 @@ export function FloorMap({ tables, selectedId, onPick, onMove, heat, onHover, ba
       <line className="fm-wall" x1="290" y1="150" x2="290" y2="705" />
       <rect className="fm-counter" x="444" y="415" width="276" height="100" rx="8" /><text className="fm-area-label" x="582" y="471">COUNTER</text>
     </g>}
+    {/* Tables joined for one bill are linked by a dashed line. */}
+    {!heat && [...new Set(tables.filter(t => t.group).map(t => t.group!.id))].map(g => { const ts = tables.filter(t => t.group?.id === g), c = (t: DiningTable) => [t.x + t.w / 2, t.y + t.h / 2];
+      return <g key={`join-${g}`} className="fm-join" aria-hidden="true">{ts.slice(1).map((t, i) => { const [x1, y1] = c(ts[i]), [x2, y2] = c(t); return <line key={t.id} x1={x1} y1={y1} x2={x2} y2={y2} />; })}</g>; })}
     {tables.map(t => { const x = drag?.id === t.id ? drag.x : t.x, y = drag?.id === t.id ? drag.y : t.y, size = Math.min(20, t.w / Math.max(2, tableLabel(t.name).length) * 1.5);
-      const state = heat ? `heatmap heat-${heat.level[t.id] ?? 0}` : t.party ? 'busy' : '';
-      return <g key={t.id} className={`fm-table ${state} ${selectedId === t.id ? 'selected' : ''} ${onMove ? 'movable' : ''}`} role="button" tabIndex={0} aria-label={heat ? heat.describe(t) : `${t.name}, ${t.seats} seats, ${t.party ? `occupied ${minutesSince(t.party.seated_at)} min` : 'free'}`}
+      const state = heat ? `heatmap heat-${heat.level[t.id] ?? 0}` : `${t.party ? 'busy' : ''} ${t.group ? 'joined' : ''}`;
+      return <g key={t.id} className={`fm-table ${state} ${selectedId === t.id ? 'selected' : ''} ${onMove ? 'movable' : ''}`} role="button" tabIndex={0} aria-label={heat ? heat.describe(t) : `${t.name}, ${t.seats} seats, ${t.party ? `occupied ${minutesSince(t.party.seated_at)} min` : 'free'}${t.group ? `, joined with ${t.group.tables.filter(g => g.id !== t.id).map(g => g.name).join(', ')}` : ''}`}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(t); } }}
         onPointerEnter={() => onHover?.(t)} onPointerLeave={() => onHover?.(null)} onFocus={() => onHover?.(t)} onBlur={() => onHover?.(null)}
         onPointerDown={e => { if (onMove) { const p = point(e); (e.currentTarget.ownerSVGElement as SVGSVGElement).setPointerCapture(e.pointerId); setDrag({ id: t.id, dx: p.x - t.x, dy: p.y - t.y, x: t.x, y: t.y, moved: false }); } }}
@@ -54,5 +57,5 @@ export function FloorMap({ tables, selectedId, onPick, onMove, heat, onHover, ba
         <rect className="fm-top" x={x} y={y} width={t.w} height={t.h} rx={t.seats <= 2 ? 10 : 9} filter={`url(#${shadow})`} />
         <text x={x + t.w / 2} y={y + t.h / 2} fontSize={size}>{tableLabel(t.name)}</text>
       </g>; })}
-  </svg>{!heat && <div className="fm-key"><span><i className="fm-swatch" />Free</span><span><i className="fm-swatch busy" />Occupied</span><span><i className="fm-swatch selected" />Selected</span></div>}</div>;
+  </svg>{!heat && <div className="fm-key"><span><i className="fm-swatch" />Free</span><span><i className="fm-swatch busy" />Occupied</span><span><i className="fm-swatch selected" />Selected</span>{tables.some(t => t.group) && <span><i className="fm-swatch joined" />Joined · one bill</span>}</div>}</div>;
 }

@@ -1,6 +1,7 @@
 import { requireRole, SELLERS } from '../auth/sessions.js';
 import { localDate, money } from '../core/dates.js';
 import { db } from '../core/db.js';
+import { cashierCopyOn, setSetting } from '../core/settings.js';
 import { app, askPrinter, notifyOwnerOverview, PRINTERS, printerHolders, storeBroadcast } from '../core/http.js';
 import { attachItems, loadOrder, logActivity } from './orders.js';
 import { voidOrder } from './routes.js';
@@ -29,6 +30,9 @@ function moveParty(req, from, to) {
     for (const o of orders) move.run(to.id, to.name, o.id);
     db.prepare('UPDATE floor_tables SET bill_requested_at = ?, bill_requested_by = ?, bill_pay_by = ? WHERE id = ?').run(from.bill_requested_at ?? null, from.bill_requested_by ?? null, from.bill_pay_by ?? null, to.id);
     db.prepare('UPDATE floor_tables SET bill_requested_at = NULL, bill_requested_by = NULL, bill_pay_by = NULL WHERE id = ?').run(from.id);
+    // A joined table's party takes its place in the joined bill with it.
+    db.prepare('UPDATE floor_tables SET join_group = (SELECT join_group FROM floor_tables WHERE id = ?) WHERE id = ?').run(from.id, to.id);
+    db.prepare('UPDATE floor_tables SET join_group = NULL WHERE id = ?').run(from.id);
     logActivity(req, 'table.moved', `Moved the party at ${from.name} to ${to.name} (${orders.length} order${orders.length === 1 ? '' : 's'})`);
     db.exec('RELEASE move_write');
   } catch (err) {
@@ -38,6 +42,15 @@ function moveParty(req, from, to) {
   announceTables();
 }
 
+// Whether the cashier printer prints the cashier's copy of each order: the cashier turns it on or off.
+app.get('/api/printers/settings', requireRole(...SELLERS, 'kitchen'), (req, res) => res.json({ cashierCopy: cashierCopyOn() }));
+app.put('/api/printers/settings', requireRole('pos'), (req, res) => {
+  if (typeof req.body?.cashierCopy !== 'boolean') return res.status(400).json({ error: 'cashierCopy must be true or false' });
+  setSetting('print_cashier_copy', req.body.cashierCopy ? '1' : '0');
+  logActivity(req, 'printers.copy', req.body.cashierCopy ? 'The cashier copy of each order prints again' : 'Stopped printing the cashier copy of each order');
+  storeBroadcast(['pos', 'barista', 'kitchen']).emit('printers.updated');
+  res.json({ cashierCopy: cashierCopyOn() });
+});
 // Which tablet holds each of the three printers right now.
 app.get('/api/printers', requireRole(...SELLERS, 'kitchen'), (req, res) => res.json(printerHolders()));
 // A tablet prints its slips on a printer another tablet holds: true when that tablet printed them.

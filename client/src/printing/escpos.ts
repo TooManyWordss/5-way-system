@@ -22,6 +22,8 @@ export function receiptPeople(r: { staff_name?: string | null; billed_by_name?: 
 
 export type ReceiptData = {
   label: string; station?: string; created_at?: string; items?: ReceiptLine[];
+  // Joined tables paying one bill: their items table by table.
+  sections?: { table_name: string; items: ReceiptLine[] }[] | null;
   subtotal_cents?: number; discount_cents?: number; discount_label?: string | null; discount_lines?: { label: string; cents: number }[]; discount_ids?: string[]; tax_cents?: number; total_cents?: number;
   cash_tendered_cents?: number | null; change_cents?: number | null; payment_method?: string | null; payment_reference?: string | null;
   table_name?: string | null; guests?: number | null; staff_name?: string | null; billed_by_name?: string | null; status?: string | null;
@@ -109,12 +111,19 @@ export function encodeReceipt(r: ReceiptData, settings: ReceiptSettings, options
   for (const line of receiptPeople(r)) p.line(line);
   p.rule();
   // A long name wraps onto lines that stay together; the space goes between items.
-  (r.items ?? []).forEach((i, n) => {
+  const lines = (items: ReceiptLine[]) => items.forEach((i, n) => {
     if (n) p.gap(18);
     p.row(`${i.qty} x ${i.name ?? ''}`, peso((i.unit_price_cents ?? 0) * i.qty));
     if (i.note) p.row(`    ${i.note}`, '');
     if (i.qty > 1) p.line(`    ${peso(i.unit_price_cents)} each`);
   });
+  if (r.sections?.length) r.sections.forEach((sec, n) => {
+    if (n) p.gap(18);
+    const sum = sec.items.reduce((t, i) => t + (i.unit_price_cents ?? 0) * i.qty, 0);
+    p.bold(true).row(sec.table_name, peso(sum)).bold(false);
+    lines(sec.items);
+  });
+  else lines(r.items ?? []);
   p.rule();
   if (r.tax_cents || r.discount_cents) p.row('Subtotal', peso(r.subtotal_cents));
   // A senior/PWD discount itemises the VAT exemption and each discount, then lists the IDs shown.

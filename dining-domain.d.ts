@@ -22,3 +22,5 @@ export function ticketState(submission: any): string;
 export function linesOf(visit: any): any[];
 export function applyDining(state: DiningState, operation: DiningOperation, context: { role: string; menu: any[]; taxRate: number }): DiningState;
 export function diningMetrics(state: DiningState, from: string, to: string): any;
+
+export function tableSections<T extends { qty: number }>(orders: { table_name?: string | null; items: T[] }[]): { table_name: string; items: T[] }[] | null;

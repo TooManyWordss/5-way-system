@@ -57,6 +57,8 @@ const RULES = [
   { method: 'POST', path: /^\/api\/tables\/\d+\/request-bill$/, role: 'barista', action: 'ask for the bill', cap: 'bill' },
   { method: 'POST', path: /^\/api\/tables\/\d+\/move$/, role: 'pos', action: 'move a table', cap: 'move' },
   { method: 'POST', path: /^\/api\/tables\/\d+\/move$/, role: 'barista', action: 'ask to move a table', cap: 'move' },
+  { method: 'POST', path: /^\/api\/tables\/\d+\/(join|unjoin)$/, role: 'pos', action: 'join tables', cap: 'move' },
+  { method: 'POST', path: /^\/api\/tables\/\d+\/(join|unjoin)$/, role: 'barista', action: 'join tables', cap: 'move' },
   { method: 'POST', path: /^\/api\/requests\/(order|move)\/\d+\/(approve|reject)$/, role: 'pos', action: 'approve a waiter request', cap: 'approve' },
   { method: 'POST', path: /^\/api\/inventory\/\d+\/stock$/, role: 'inventory', action: 'change stock', cap: 'stock' },
   { method: 'PATCH', path: /^\/api\/inventory\/\d+$/, role: 'inventory', action: 'change stock', cap: 'stock' },
