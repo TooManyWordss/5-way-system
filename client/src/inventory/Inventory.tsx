@@ -5,6 +5,7 @@ import { useCodeRequired, useLive, useSession, useToast } from '../shared/hooks'
 import type { InventoryItem } from '../shared/types';
 import { Dialog, StaffCode, Toast, TopBar } from '../shared/ui';
 import { PiecesPanel } from './Pieces';
+import { InventoryDetails } from './InventoryDetails';
 
 // Sections in the order of the kitchen's paper sheets; within one, items keep the sheet's row order.
 export const SECTIONS = ['Spices & market', 'Vegetables', 'Groceries', 'Supplies', 'Beef', 'Chicken', 'Steak', 'Seafood', 'Burgers', 'Pica-pica'];
@@ -21,10 +22,11 @@ const KINDS = { ingredient: [['count', 'Count', 'How much is there now'], ['rece
 
 // The inspector's screen: the stock board, updated live.
 export function Inventory() {
-  const {user,ready}=useSession('inventory'),{toast,notify}=useToast(),[tick,setTick]=useState(0);
+  const {user,ready}=useSession('inventory'),{toast,notify}=useToast(),[tick,setTick]=useState(0),[view,setView]=useState<'stock'|'details'>(()=>location.hash==='#details'?'details':'stock');
   const event=useCallback((e:string)=>{if(e==='inventory.updated')setTick(n=>n+1);},[]);const state=useLive(event);
+  const show=(v:'stock'|'details')=>{setView(v);history.replaceState(null,'',v==='details'?'#details':location.pathname+location.search);};
   if(!ready)return <div className="loading">Loading inventory…</div>;
-  return <div><TopBar subtitle="Inventory inspector" state={state} user={user}/><StockBoard notify={notify} refresh={tick}/><Toast text={toast}/></div>;
+  return <div><TopBar subtitle="Inventory inspector" state={state} user={user}/><div className="chips inv-screen-tabs" role="tablist"><button role="tab" aria-selected={view==='stock'} className={`chip${view==='stock'?' active':''}`} onClick={()=>show('stock')}>Stock board</button><button role="tab" aria-selected={view==='details'} className={`chip${view==='details'?' active':''}`} onClick={()=>show('details')}>Details: usage, to buy, costs, counts</button></div>{view==='stock'?<StockBoard notify={notify} refresh={tick}/>:<main className="admin"><InventoryDetails canEdit staffCode notify={notify} refresh={tick}/></main>}<Toast text={toast}/></div>;
 }
 
 // The stock list and each item's edit window: on the inspector's screen, and on the till behind the cashier's

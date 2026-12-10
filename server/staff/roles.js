@@ -30,6 +30,7 @@ export const CAPS = {
   stock: 'Change stock',
   move: 'Move a party to another table, and join tables for one bill',
   approve: 'Approve or reject waiter requests',
+  menu: 'Add menu items and change prices (cashier)',
 };
 export const limitsOf = (s) => { try { const l = JSON.parse(s?.limits ?? '[]'); return Array.isArray(l) ? l.filter((c) => c in CAPS) : []; } catch { return []; } };
 export function readLimits(value) {

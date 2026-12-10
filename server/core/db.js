@@ -247,6 +247,7 @@ db.exec(`
 // preps ahead (a marinated kebab, a pasta pack): selling a dish takes portions out, prepping one takes
 // its raw ingredients out. Ingredients and supplies are what's bought.
 addMissingColumns('inventory_items', { section: 'TEXT', kind: 'TEXT' }); // kind: ingredient | portion | supply
+addMissingColumns('inventory_items', { cost_cents: 'REAL' }); // what one unit costs to buy, in centavos (NULL = not entered)
 db.exec(`
   -- What prepping one portion uses, e.g. 1 Chicken Kebab portion uses 120 g chicken and 5 g garlic.
   -- An amount of 0 means the ingredient is linked but its amount isn't entered yet: nothing comes out.

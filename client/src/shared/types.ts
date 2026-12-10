@@ -1,5 +1,7 @@
 export type Role = 'pos' | 'barista' | 'kitchen' | 'inventory' | 'admin';
-export type User = { role: Role; name?: string; staff?: { id: number; name: string; role: Role } | null };
+// On the admin panel: the Developer (the store's admin password), or an admin account with a role (see AccountsPanel).
+export type AdminAccount = { role: 'owner' | 'manager' | 'viewer' | 'inventory'; pages: string[] };
+export type User = { role: Role; name?: string | null; staff?: { id: number; name: string; role: Role } | null; developer?: boolean; account?: AdminAccount | null };
 export type MenuItem = { id: number; name: string; category: string; price_cents: number; available: number; addon_for?: 'drink' | 'food' | 'both' | null; sends_to_kitchen?: number; per_grams?: number | null; sizes?: string | null; description?: string; descriptionNote?: string; descriptionSources?: { title: string; url: string }[] };
 export type Line = { id?: number; menu_item_id: number; name?: string; qty: number; unit_price_cents?: number; sends_to_kitchen?: number; kitchen_ready_at?: string | null; kitchen_started_at?: string | null; note?: string | null; grams?: number | null; station?: string | null };
 export type Party = { seated_at: string; guests: number; customer_tag: string | null; total_cents: number; unpaid_cents?: number; receipts: { id: number; label: string; total_cents: number; created_at: string; paid?: boolean }[];

@@ -78,16 +78,22 @@ app.get('/api/admin/inventory', (req, res) => {
   res.json({ items: inventoryItems(), log });
 });
 
-// The inspector or the owner sets the level an item is reordered at. Dropping below it alerts the owner.
+// The inspector or the owner sets the level an item is reordered at (dropping below it alerts the owner), and what
+// one unit costs to buy (for the stock value and the to-buy list). Either or both.
+const peso = (c) => `₱${(c / 100).toFixed(2)}`;
 app.patch('/api/inventory/:id', (req, res) => {
   const item = db.prepare('SELECT * FROM inventory_items WHERE id = ? AND active = 1').get(Number(req.params.id));
   if (!item) return res.status(404).json({ error: 'Item not found' });
-  const threshold = req.body?.threshold;
+  const body = req.body ?? {}, threshold = 'threshold' in body ? body.threshold : item.threshold, cost = 'costCents' in body ? body.costCents : item.cost_cents;
+  if (!('threshold' in body) && !('costCents' in body)) return res.status(400).json({ error: 'Enter the level to reorder at' });
   if (!isQty(threshold)) return res.status(400).json({ error: 'Enter the level to reorder at' });
-  db.prepare('UPDATE inventory_items SET threshold = ?, updated_at = ?, updated_by = ? WHERE id = ?')
-    .run(roundQty(threshold), new Date().toISOString(), req.staff?.name ?? ROLE_LABEL[req.role], item.id);
+  if (cost !== null && (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0 || cost > 100_000_000)) return res.status(400).json({ error: 'Enter what one unit costs' });
+  const costCents = cost === null ? null : Math.round(cost * 100) / 100;
+  db.prepare('UPDATE inventory_items SET threshold = ?, cost_cents = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+    .run(roundQty(threshold), costCents, new Date().toISOString(), req.staff?.name ?? ROLE_LABEL[req.role], item.id);
   const updated = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(item.id);
   if (updated.threshold !== item.threshold) logStock(req, updated, 'edited', 0, `Reorder level ${qtyText(item, item.threshold)} → ${qtyText(updated, updated.threshold)}`);
+  if (updated.cost_cents !== item.cost_cents) logStock(req, updated, 'edited', 0, `Cost per ${item.unit} ${item.cost_cents == null ? 'not set' : peso(item.cost_cents)} → ${updated.cost_cents == null ? 'not set' : peso(updated.cost_cents)}`);
   announceStock(req, item, updated);
   res.json({ ...updated, low: isLow(updated) });
 });

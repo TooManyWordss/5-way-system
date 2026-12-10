@@ -35,7 +35,7 @@ export const STAFF_SESSION_HOURS = 16;
 
 // Session cookie format: "<role>.<expiry ms>.<staff id, 0 for a shared PIN or the owner>.<signature>"
 export function makeSession(role, staffId = 0) {
-  // An added owner on the Owner panel keeps the owner's 7 days; staff on a screen get a shift.
+  // An admin account on the admin panel keeps the owner's 7 days; staff on a screen get a shift.
   const ms = staffId && role !== 'admin' ? STAFF_SESSION_HOURS * 3_600_000 : SESSION_DAYS[role] * 86_400_000;
   const value = `${role}.${currentStore()}.${Date.now() + ms}.${staffId}`;
   return { token: `${value}.${sign(value)}`, maxAgeSeconds: Math.round(ms / 1000) };
@@ -61,10 +61,10 @@ export function readSession(cookieHeader = '') {
   if (!(Number(expires) > Date.now())) return null;
   const staffId = modern ? Number(parts[3]) : parts.length === 4 ? Number(parts[2]) : 0;
   if (!staffId) return { role, staff: null };
-  const staff = db.prepare('SELECT id, name, role, owner FROM staff WHERE id = ? AND active = 1').get(staffId);
-  // The Owner panel with a person's id is an added owner: it ends as soon as they're no longer one.
-  if (!staff || (role === 'admin' && !staff.owner)) return null;
-  return { role, staff: { id: staff.id, name: staff.name, role: staff.role, owner: !!staff.owner } };
+  const staff = db.prepare('SELECT id, name, role, owner, admin_role, admin_pages FROM staff WHERE id = ? AND active = 1').get(staffId);
+  // The admin panel with a person's id is an admin account (see owners/accounts.js): it ends as soon as they lose it.
+  if (!staff || (role === 'admin' && !staff.admin_role)) return null;
+  return { role, staff: { id: staff.id, name: staff.name, role: staff.role, owner: !!staff.owner, admin_role: staff.admin_role, admin_pages: staff.admin_pages } };
 }
 
 export function sessionCookie(req, value, maxAgeSeconds) {

@@ -9,7 +9,7 @@ import { db } from '../core/db.js';
 import { logPin, screenName } from '../staff/pins.js';
 import { ALL_ROLES, isCode, staffByCode } from '../staff/codes.js';
 import { logActivity } from '../sales/orders.js';
-import { ownerByPassword } from '../owners/owners.js';
+import { accountAllows, accountByPassword, ACCOUNT_LABEL } from '../owners/accounts.js';
 
 // On the café tablet, requests that arrive through the internet link (cloudflared marks them with
 // cf-connecting-ip) may only use the owner's login. Staff screens stay on the café Wi-Fi, so their
@@ -93,13 +93,13 @@ app.post('/api/login', (req, res) => {
     return res.json({ role, home: storePath(req, `/${role}`), name: staff.name });
   }
 
-  // An added owner's own password opens the Owner panel as them.
-  const owner = role === 'admin' && !matchesSecret('admin', secret) ? ownerByPassword(secret) : null;
-  if (owner) {
+  // An admin account's own password opens the admin panel as them, with their role's pages.
+  const account = role === 'admin' && !matchesSecret('admin', secret) ? accountByPassword(secret) : null;
+  if (account) {
     loginFailures.delete(key);
-    logActivity({ role, staff: owner }, 'signed.in', `${owner.name} signed in to the Owner panel`);
-    startSession(req, res, 'admin', owner.id);
-    return res.json({ role, home: storePath(req, '/admin'), name: owner.name });
+    logActivity({ role, staff: account }, 'signed.in', `${account.name} signed in to the admin panel`);
+    startSession(req, res, 'admin', account.id);
+    return res.json({ role, home: storePath(req, '/admin'), name: account.name });
   }
 
   const shared = pinAllowed(role) && secretFor(role);
@@ -129,12 +129,14 @@ app.use('/api/kitchen', requireRole('kitchen', 'barista'));
 // The cashier can edit stock too, always with their own staff code (see staff/codes.js).
 app.use('/api/inventory', requireRole(...STOCK_KEEPERS, 'pos'));
 app.use('/api/admin', requireRole('admin'));
-// Only the main owner changes the main owner's password and Face ID / fingerprint, so an added owner can't lock them out.
-app.use('/api/admin', (req, res, next) => {
-  if (!req.staff) return next();
-  const ownerKey = req.path.startsWith('/passkeys') && (req.method === 'POST' || (req.method === 'DELETE' && !db.prepare('SELECT staff_id FROM passkeys WHERE id = ?').get(req.path.split('/')[2] ?? '')?.staff_id));
-  if (req.path === '/password' || ownerKey) return res.status(403).json({ error: 'Only the main owner can change the main owner’s password or Face ID.' });
-  next();
+// Admin accounts reach only what their role allows (owners/accounts.js), on every route; the Developer reaches all.
+app.use((req, res, next) => {
+  if (!req.path.startsWith('/api/')) return next();
+  const session = readSession(req.headers.cookie);
+  if (session?.role !== 'admin' || !session.staff) return next();
+  const developerKey = req.path.startsWith('/api/admin/passkeys') && (req.method === 'POST' || (req.method === 'DELETE' && !db.prepare('SELECT staff_id FROM passkeys WHERE id = ?').get(decodeURIComponent(req.path.split('/')[4] ?? ''))?.staff_id));
+  if (accountAllows(session.staff, req.method, req.path, developerKey)) return next();
+  res.status(403).json({ error: `Your ${ACCOUNT_LABEL[session.staff.admin_role] ?? 'admin'} account can’t do that. Ask the developer.` });
 });
 
 app.use('/api/orders', requireRole('pos', 'barista', 'kitchen'));

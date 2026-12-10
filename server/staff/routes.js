@@ -14,7 +14,7 @@ import { codeTaken, isCode, lastUsers, setCode } from './codes.js';
 app.get('/api/admin/security', (req, res) => {
   const staff = db
     .prepare(
-      `SELECT s.id, s.name, s.role, s.roles, s.limits, s.created_at, s.code, s.starter_code, (s.code IS NOT NULL OR s.code_hash IS NOT NULL) AS has_code, COUNT(p.id) AS passkeys, MAX(p.last_used_at) AS last_used_at
+      `SELECT s.id, s.name, s.role, s.roles, s.limits, s.created_at, s.admin_role, s.code, s.starter_code, (s.code IS NOT NULL OR s.code_hash IS NOT NULL) AS has_code, COUNT(p.id) AS passkeys, MAX(p.last_used_at) AS last_used_at
          FROM staff s LEFT JOIN passkeys p ON p.staff_id = s.id
         WHERE s.active = 1 GROUP BY s.id ORDER BY s.role, s.name`
     )
@@ -22,7 +22,9 @@ app.get('/api/admin/security', (req, res) => {
   const passkeys = db
     .prepare('SELECT id, staff_id, role, device, created_at, last_used_at FROM passkeys ORDER BY created_at')
     .all();
-  res.json({ staff: staff.map((m) => ({ ...m, roles: rolesOf(m), limits: limitsOf(m) })), caps: CAPS, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!secretFor(role)])), lastUsers: lastUsers() });
+  // Admin-only accounts (no screens) are listed under Admin accounts, not here. A Viewer doesn't see the codes.
+  const hideCodes = req.staff?.admin_role === 'viewer';
+  res.json({ staff: staff.filter((m) => !m.admin_role || rolesOf(m).length).map((m) => ({ ...m, roles: rolesOf(m), limits: limitsOf(m), ...(hideCodes ? { code: null, starter_code: null } : {}) })), caps: CAPS, passkeys, pin: pinSettings(), pinSet: Object.fromEntries(PIN_ROLES.map((role) => [role, !!secretFor(role)])), lastUsers: lastUsers() });
 });
 
 // Every staff code use (and wrong code) on one day, newest first, with a summary per person.
