@@ -13,8 +13,8 @@ import type { PayMethod } from '../shared/types';
 // With `onJoin`/`onUnjoin`, tables are joined for one bill (a family over several tables): Bill out on any of them
 // bills them all, and paying frees them all.
 export function TablesBoard({ tables: all, chosenId, onChoose, onBillOut, onRequestBill, onMove, onJoin, onUnjoin, onPrintBill, onTakeout, compact = false, quickSeat = false }: { tables: DiningTable[]; chosenId?: number | null; onChoose: (c: TableChoice) => void; onBillOut: (t: DiningTable) => void; onRequestBill?: (t: DiningTable, payBy: PayMethod) => void; onMove?: (from: DiningTable, to: DiningTable) => void; onJoin?: (t: DiningTable, ids: number[]) => void; onUnjoin?: (t: DiningTable) => void; onPrintBill?: (t: DiningTable) => void; onTakeout?: () => void; compact?: boolean; quickSeat?: boolean }) {
-  // Takeout tabs (the till only) are listed above the map; everything else here is about the floor's tables.
-  const tables = all.filter(x => x.kind !== 'takeout'), takeouts = onRequestBill ? [] : all.filter(x => x.kind === 'takeout' && x.party);
+  // Takeout tabs (the till's and the waiters') are listed above the map; everything else here is about the floor's tables.
+  const tables = all.filter(x => x.kind !== 'takeout'), takeouts = all.filter(x => x.kind === 'takeout' && x.party);
   const [selectedId, setSelectedId] = useState<number | null>(chosenId ?? null), [guests, setGuests] = useState(2), [tag, setTag] = useState<'vip' | 'repeat' | null>(null), [moveTo, setMoveTo] = useState('');
   const t = all.find(x => x.id === selectedId), takeout = t?.kind === 'takeout';
   // The tables billed with this one (itself included), what they owe together, and any bill request among them.

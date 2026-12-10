@@ -15,6 +15,7 @@ import { roleName } from './shared/format';
 import { screenPath, STORE, STORE_NAME, storeUrl } from './shared/store';
 import type { Role } from './shared/types';
 import './styles.css';
+import './responsive.css';
 
 function App(){
   const path=screenPath();

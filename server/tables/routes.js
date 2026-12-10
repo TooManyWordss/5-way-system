@@ -275,11 +275,11 @@ app.post('/api/tables/:id/pay', requireRole('pos'), (req, res) => {
 });
 
 // ---------- Takeout tabs ----------
-// Takeout works like a table without the table: the cashier opens a tab under the customer's name (or Takeout 1, 2…
+// Takeout works like a table without the table: the cashier or a waiter opens a tab under the customer's name (or Takeout 1, 2…
 // for the day), the order goes to the kitchen and onto the tab, more can be added, the bill prints, and they pay
 // when they pick it up. The tab is a floor_tables row of kind 'takeout', never drawn on the floor map; it's listed
 // once an order is on it and goes away when it's paid. An empty one left over is cleared the next day.
-app.post('/api/takeout', requireRole('pos'), (req, res) => {
+app.post('/api/takeout', requireRole('pos', 'barista'), (req, res) => {
   const customer = typeof req.body?.name === 'string' ? req.body.name.trim().replace(/\s+/g, ' ').slice(0, 24) : '';
   const [from] = dayRange(), now = new Date().toISOString();
   db.prepare("UPDATE floor_tables SET active = 0 WHERE kind = 'takeout' AND active = 1 AND created_at < ? AND id NOT IN (SELECT table_id FROM orders WHERE table_id IS NOT NULL AND billed_out_at IS NULL)").run(from);

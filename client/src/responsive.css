@@ -1,0 +1,73 @@
+/* ---------- Fits every screen: phones (320 px and up), tablets, desktops ----------
+   Loaded after every other stylesheet. Each rule fixes something measured overflowing or overlapping. */
+
+/* Top bar: the logo and title shrink and wrap instead of the buttons drawing over them; when the buttons don't fit
+   beside the title they drop to their own row. */
+.topbar{flex-wrap:wrap;row-gap:8px}
+.topbar .brand{flex:1 1 150px;min-width:0}
+.topbar .brand>div{min-width:0}
+.topbar .brand-name,.topbar .brand-sub{overflow-wrap:anywhere}
+.topbar-right{flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end;margin-left:auto;min-width:0;row-gap:6px}
+@media(max-width:520px){.topbar .logo.mark{width:64px}.topbar .brand{gap:8px}.topbar .brand-name{font-size:.95rem}}
+
+/* Admin pages: a wide table scrolls inside its panel instead of widening the whole page. */
+main.admin{grid-template-columns:minmax(0,1fr)}
+main.admin>*{min-width:0}
+.panel{min-width:0}
+
+/* Kitchen: tickets stack on narrow phones; the empty board message keeps its padding vertical only. */
+.kitchen-board,body .tickets{grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr))}
+body .kitchen-empty{padding:10vh 16px;text-align:center}
+
+/* Header rows with buttons (Activity history's period buttons, …) wrap on phones. */
+.panel h2>.perf-units,.panel h2 .perf-units{flex-wrap:wrap;max-width:100%}
+.panel h2 .activity-filter{min-width:0;flex:1 1 160px}
+
+/* Ticked lists (pages a manager can open, screens, permissions): label text wraps beside its box. */
+label.check{min-width:0;overflow-wrap:anywhere}
+.access-boxes label.check{display:flex;align-items:center;gap:8px}
+.access-boxes label.check input{flex:none}
+
+/* The till's blurred background bleeds 20 px past its edges: keep it inside the screen. */
+body .pos-main{overflow-x:clip}
+
+/* Trends & events: the Week / Month / Year row scrolls sideways instead of widening the page. */
+.perf-head .perf-units{max-width:100%;overflow-x:auto;scrollbar-width:none}
+.perf-head .perf-units .chip{flex:none}
+.perf-head>*{min-width:0}
+
+/* A checkbox keeps its own size (a general rule made inputs full width). */
+label.check input[type=checkbox],label.check input[type=radio]{width:auto;min-width:0;flex:none}
+
+/* Orders on the till: cards fit the narrowest phones. */
+.receipt-list{grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr))}
+@media(max-width:420px){.receipt-list{padding:8px 12px 16px}}
+
+/* Card lists never ask for more width than the screen has. */
+.stock-list{grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr))}
+.till-menu-list{grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr))}
+.dining-menu{grid-template-columns:repeat(auto-fill,minmax(min(135px,100%),1fr))}
+
+/* Till header: when the tabs don't fit (iPad landscape with the cart open), they scroll sideways and the 💬 and
+   More buttons stay visible instead of being pushed under the cart. */
+.pos-head .views{min-width:0;flex:0 1 auto;overflow-x:auto;scrollbar-width:none}
+.pos-head .views .view-tab{flex:none}
+.pos-head .head-right{flex:none}
+
+/* Till views without their own scrolling list (Edit menu, Inventory) scroll, so every item can be reached. */
+.pos-main>.view{overflow-y:auto}
+
+/* Order lines in "Lock this in?" and the cart: the name wraps, the qty and price always show. */
+.line-editor li{grid-template-columns:minmax(0,1fr) auto auto}
+.line-editor li>span:first-child{min-width:0;overflow-wrap:break-word}
+@media(max-width:400px){.line-editor li{gap:6px;grid-template-columns:1fr auto}.line-editor li>span:first-child{grid-column:1/-1}.line-editor li>.qty{justify-self:start}.line-editor .qty{gap:4px}.line-editor .qty button{width:30px;height:30px}}
+
+/* Panels laid out as a grid (Trends & events…) keep their column inside the panel; wide content scrolls. */
+.panel,.perf{grid-auto-columns:minmax(0,1fr)}
+.perf>*{min-width:0}
+.perf-columns{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+@media(max-width:860px){.perf-columns{grid-template-columns:minmax(0,1fr)}}
+.perf-columns>*{min-width:0}
+
+/* Long dish names wrap inside their buttons. */
+.menu-item,.till-menu-item{min-width:0;overflow-wrap:anywhere}
