@@ -111,6 +111,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
     const { tableId, guests: g, customerTag: tag, seatedAt: seated } = req.body.table;
     table = db.prepare('SELECT * FROM floor_tables WHERE id = ?').get(Number(tableId));
     if (!table) return res.status(400).json({ error: 'That table no longer exists' });
+    if (table.kind === 'takeout' && !table.active) return res.status(409).json({ error: `${table.name} is already paid. Start a new takeout.` });
     if (g !== undefined && g !== null && (!Number.isInteger(g) || g < 1 || g > 50)) return res.status(400).json({ error: 'Guests must be 1–50' });
     if (tag && !['vip', 'repeat'].includes(tag)) return res.status(400).json({ error: 'Unknown customer type' });
     guests = g ?? null;

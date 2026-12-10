@@ -12,6 +12,8 @@ import { EventsBlock, FullCalendar, periodChange, periodInsights, shiftAnchor } 
 import { PrepEditor, RecipeEditor } from '../inventory/RecipeEditor';
 import { bySheet, RAW_SECTIONS, SECTIONS } from '../inventory/Inventory';
 import { ShiftsRemits } from './ShiftsRemits';
+import { AdminMessages, ReplyAlert } from './AdminMessages';
+import { OwnersPanel } from './OwnersPanel';
 
 import { api, logout } from '../shared/api';
 import { dateLabel, localDay, money, peso, roleName, shiftDate, time, todayDate } from '../shared/format';
@@ -29,7 +31,7 @@ import { tagName } from '../tables/tables';
 // The owner's dashboard, one section at a time.
 const ADMIN_SECTIONS = [
   { id: 'live', label: 'Live panel' }, { id: 'overview', label: 'Overview' }, { id: 'sales', label: 'Sales & orders' }, { id: 'activity', label: 'Activity history' }, { id: 'performance', label: 'Trends & events' }, { id: 'approvals', label: 'Approvals' },
-  { id: 'service', label: 'Tables & menu' }, { id: 'inventory', label: 'Inventory' }, { id: 'staff', label: 'Staff & access' }, { id: 'remits', label: 'Shifts & remits' },
+  { id: 'service', label: 'Tables & menu' }, { id: 'inventory', label: 'Inventory' }, { id: 'staff', label: 'Staff & access' }, { id: 'remits', label: 'Shifts & remits' }, { id: 'messages', label: 'Messages' },
 ] as const;
 type AdminSection = typeof ADMIN_SECTIONS[number]['id'];
 // The floor map now lives in Tables & menu; old #tables links still land there.
@@ -104,5 +106,7 @@ export function Admin() {
     <PinHistory/>
     </>}
     {section==='remits'&&<ShiftsRemits notify={notify}/>}
+    {section==='staff'&&<OwnersPanel notify={notify} onChanged={refresh}/>}
+    {section==='messages'&&<AdminMessages notify={notify}/>}<ReplyAlert hidden={section==='messages'} onOpen={()=>go('messages')}/>
   </main></div><Toast text={toast}/>{editOrder&&<ReceiptEditor order={editOrder} menu={menu} onClose={()=>setEditOrder(null)} onSaved={refresh} notify={notify}/>}{voidOrder&&<VoidDialog order={voidOrder} onClose={()=>setVoidOrder(null)} onSaved={refresh} notify={notify}/>}{newEvent&&<Dialog title="Add an event" onClose={()=>setNewEvent(false)}><form onSubmit={addCustomEvent}><label>Event name<input name="name" maxLength={60} required/></label><label>From<input name="start" type="date" required/></label><label>To<input name="end" type="date" required/></label><label>Where<select name="kind"><option value="iligan">★ Iligan City</option><option value="national">● Philippines</option></select></label><label>Note (optional)<input name="note"/></label><div className="sheet-actions"><button type="button" className="btn ghost" onClick={()=>setNewEvent(false)}>Cancel</button><button className="btn primary">Add event</button></div></form></Dialog>}</div>;
 }

@@ -23,6 +23,8 @@ import './server/tables/routes.js';
 import './server/sales/routes.js';
 import './server/sales/requests.js';
 import './server/remit/routes.js';
+import './server/owners/routes.js';
+import './server/messages/routes.js';
 import './server/kitchen/routes.js';
 import './server/admin/routes.js';
 import './server/cloud/routes.js';

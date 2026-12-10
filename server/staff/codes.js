@@ -6,7 +6,7 @@ import { app } from '../core/http.js';
 import { getSetting, setSetting } from '../core/settings.js';
 import { hashSecret } from '../auth/secrets.js';
 import { logPin, ROLE_NAME } from './pins.js';
-import { CAPS, HAS_ROLE, limitsOf, rolesOf } from './roles.js';
+import { CAPS, HAS_ROLE, limitsOf, rolesOf, STAFF_ROLES } from './roles.js';
 
 // Personal staff codes. The owner gives each cashier, waiter and inventory inspector a code of 4–6 digits; it's
 // unique, so the code alone says who it is. Once at least one person on a screen has a code, that screen's key
@@ -28,10 +28,10 @@ const matches = (code, hash) => {
 // have (the screen it's being used on); `roles` lists every screen they may use.
 export function staffByCode(code, roles = CODED_ROLES) {
   if (!isCode(code)) return null;
-  const pick = (s) => { const mine = rolesOf(s), role = roles.find((r) => mine.includes(r)); return role ? { id: s.id, name: s.name, role, roles: mine, limits: limitsOf(s) } : null; };
-  const known = db.prepare('SELECT id, name, role, roles, limits FROM staff WHERE active = 1 AND code = ?').get(code);
+  const pick = (s) => { const mine = s.owner ? [...STAFF_ROLES] : rolesOf(s), role = roles.find((r) => mine.includes(r)); return role ? { id: s.id, name: s.name, role, roles: mine, limits: s.owner ? [] : limitsOf(s), owner: !!s.owner } : null; };
+  const known = db.prepare('SELECT id, name, role, roles, limits, owner FROM staff WHERE active = 1 AND code = ?').get(code);
   if (known) return pick(known);
-  const legacy = db.prepare('SELECT id, name, role, roles, limits, code_hash FROM staff WHERE active = 1 AND code IS NULL AND code_hash IS NOT NULL').all()
+  const legacy = db.prepare('SELECT id, name, role, roles, limits, owner, code_hash FROM staff WHERE active = 1 AND code IS NULL AND code_hash IS NOT NULL').all()
     .find((s) => matches(code, s.code_hash));
   if (!legacy) return null;
   db.prepare('UPDATE staff SET code = ? WHERE id = ?').run(code, legacy.id);

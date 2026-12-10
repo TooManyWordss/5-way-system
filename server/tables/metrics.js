@@ -5,7 +5,7 @@ import { localDate } from '../core/dates.js';
 // Floor-plan receipts are already paid. Group repeat orders for the same seating
 // into one visit, without pretending that missing service timestamps were recorded.
 export function floorMetricsVisits() {
-  const orders = attachItems(db.prepare("SELECT * FROM orders WHERE table_id IS NOT NULL AND visit_id IS NULL AND status = 'paid' ORDER BY created_at, id").all());
+  const orders = attachItems(db.prepare("SELECT * FROM orders WHERE table_id IS NOT NULL AND visit_id IS NULL AND status = 'paid' AND table_id NOT IN (SELECT id FROM floor_tables WHERE kind = 'takeout') ORDER BY created_at, id").all());
   const visits = new Map();
   for (const order of orders) {
     const key = 'floor:' + order.table_id + ':' + (order.seated_at ?? order.id);

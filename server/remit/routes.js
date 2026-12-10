@@ -90,7 +90,7 @@ app.get('/api/remit/preview', requireRole('pos'), (req, res) => {
 // A Remit Verifier's code: anyone the owner made a verifier, whatever their screens. Not the cashier's own.
 function verifierByCode(code) {
   if (!isCode(code)) return null;
-  return db.prepare('SELECT id, name FROM staff WHERE active = 1 AND remit_verifier = 1 AND code = ?').get(code) ?? null;
+  return db.prepare('SELECT id, name FROM staff WHERE active = 1 AND (remit_verifier = 1 OR owner = 1) AND code = ?').get(code) ?? null;
 }
 
 app.post('/api/remits', requireRole('pos'), (req, res) => {
@@ -145,8 +145,8 @@ app.post('/api/admin/remits/:id/verify', (req, res) => {
   if (!r) return res.status(404).json({ error: 'Remit not found' });
   if (r.status === 'verified') return res.status(409).json({ error: `Already verified by ${r.verified_by}` });
   const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : '';
-  db.prepare("UPDATE remits SET status = 'verified', verified_by = 'Owner', verified_at = ?, verify_note = ? WHERE id = ?").run(new Date().toISOString(), note || null, r.id);
-  logActivity(req, 'remit.verified', `Owner verified ${r.staff_name ?? 'the cashier'}’s remit of ${money(r.counted_cents)}${note ? `: ${note}` : ''}`);
+  db.prepare("UPDATE remits SET status = 'verified', verified_by = ?, verified_at = ?, verify_note = ? WHERE id = ?").run(req.staff?.name ?? 'Owner', new Date().toISOString(), note || null, r.id);
+  logActivity(req, 'remit.verified', `${req.staff?.name ?? 'Owner'} verified ${r.staff_name ?? 'the cashier'}’s remit of ${money(r.counted_cents)}${note ? `: ${note}` : ''}`);
   res.json(remitOut(db.prepare('SELECT * FROM remits WHERE id = ?').get(r.id)));
 });
 

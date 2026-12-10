@@ -51,7 +51,8 @@ export function diningTables() {
     if (o.status === 'open') party.orders.push(unpaid.find((u) => u.id === o.id));
     open.set(o.table_id, party);
   }
-  const rows = db.prepare('SELECT * FROM floor_tables WHERE active = 1 ORDER BY id').all();
+  // Takeout tabs are listed only while they have an order on them (see POST /api/takeout).
+  const rows = db.prepare('SELECT * FROM floor_tables WHERE active = 1 ORDER BY id').all().filter((r) => r.kind !== 'takeout' || open.has(r.id));
   const members = (g) => rows.filter((r) => r.join_group === g).map((r) => ({ id: r.id, name: r.name })).sort((a, b) => byName(a.name, b.name));
   return rows.map(({ bill_requested_at, bill_requested_by, bill_pay_by, join_group, ...t }) => {
     const group = join_group ? members(join_group) : [];
@@ -86,7 +87,8 @@ app.put('/api/admin/floor', (req, res) => {
 
 const clearBillRequest = (tableId) => db.prepare('UPDATE floor_tables SET bill_requested_at = NULL, bill_requested_by = NULL, bill_pay_by = NULL WHERE id = ?').run(tableId);
 // Paid and gone: the tables' bill requests clear and joined tables come apart.
-const freeGroup = (ids) => { for (const id of ids) clearBillRequest(id); if (ids.length > 1) setGroup(ids, null); };
+// A takeout tab is done once it's paid: it goes away.
+const freeGroup = (ids) => { for (const id of ids) { clearBillRequest(id); db.prepare("UPDATE floor_tables SET active = 0 WHERE id = ? AND kind = 'takeout'").run(id); } if (ids.length > 1) setGroup(ids, null); };
 const tableRow = (id) => db.prepare('SELECT * FROM floor_tables WHERE id = ? AND active = 1').get(Number(id));
 
 app.post('/api/tables/:id/join', requireRole(...SELLERS), (req, res) => {
@@ -95,6 +97,7 @@ app.post('/api/tables/:id/join', requireRole(...SELLERS), (req, res) => {
   const others = Array.isArray(req.body?.tableIds) ? [...new Set(req.body.tableIds.map(Number))].filter((id) => id !== first.id) : [];
   if (!others.length || others.length > 30) return res.status(400).json({ error: 'Choose the tables to join' });
   if (others.some((id) => !tableRow(id))) return res.status(404).json({ error: 'Table not found' });
+  if ([first.id, ...others].some((id) => tableRow(id).kind === 'takeout')) return res.status(400).json({ error: 'A takeout tab can’t be joined with tables' });
   const members = [...new Set([first.id, ...others].flatMap(groupIds))].sort((a, b) => a - b);
   setGroup(members, members[0]);
   const name = groupName(members);
@@ -271,6 +274,28 @@ app.post('/api/tables/:id/pay', requireRole('pos'), (req, res) => {
   res.json(paidBill(billId));
 });
 
+// ---------- Takeout tabs ----------
+// Takeout works like a table without the table: the cashier opens a tab under the customer's name (or Takeout 1, 2…
+// for the day), the order goes to the kitchen and onto the tab, more can be added, the bill prints, and they pay
+// when they pick it up. The tab is a floor_tables row of kind 'takeout', never drawn on the floor map; it's listed
+// once an order is on it and goes away when it's paid. An empty one left over is cleared the next day.
+app.post('/api/takeout', requireRole('pos'), (req, res) => {
+  const customer = typeof req.body?.name === 'string' ? req.body.name.trim().replace(/\s+/g, ' ').slice(0, 24) : '';
+  const [from] = dayRange(), now = new Date().toISOString();
+  db.prepare("UPDATE floor_tables SET active = 0 WHERE kind = 'takeout' AND active = 1 AND created_at < ? AND id NOT IN (SELECT table_id FROM orders WHERE table_id IS NOT NULL AND billed_out_at IS NULL)").run(from);
+  let name;
+  if (customer) {
+    name = `Takeout · ${customer}`;
+    const taken = (n) => !!db.prepare('SELECT 1 FROM floor_tables WHERE active = 1 AND lower(name) = lower(?)').get(n);
+    for (let i = 2; taken(name); i++) name = `Takeout · ${customer} (${i})`;
+  } else {
+    const n = db.prepare("SELECT COUNT(*) AS n FROM floor_tables WHERE kind = 'takeout' AND created_at >= ? AND name LIKE 'Takeout %' AND name NOT LIKE 'Takeout ·%'").get(from).n;
+    name = `Takeout ${n + 1}`;
+  }
+  const id = Number(db.prepare("INSERT INTO floor_tables (name, seats, x, y, w, h, active, created_at, kind) VALUES (?, 1, 0, 0, 0, 0, 1, ?, 'takeout')").run(name, now).lastInsertRowid);
+  res.status(201).json({ id, name });
+});
+
 export function tableProblem({ name, seats }, ignoreId = 0) {
   if (typeof name !== 'string' || !name.trim() || name.trim().length > 30) return 'Table name must be 1–30 characters';
   if (!Number.isInteger(seats) || seats < 1 || seats > 50) return 'Seats must be 1–50';
@@ -281,7 +306,7 @@ export function tableProblem({ name, seats }, ignoreId = 0) {
 }
 export const onMap = (n, max) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= max;
 
-app.get('/api/admin/tables', (req, res) => res.json(diningTables()));
+app.get('/api/admin/tables', (req, res) => res.json(diningTables().filter((t) => t.kind !== 'takeout')));
 
 // Owner: a new table appears in the bottom-left corner of the map, ready to be dragged into place.
 app.post('/api/admin/tables', (req, res) => {

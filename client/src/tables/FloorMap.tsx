@@ -21,7 +21,8 @@ function snapped(t: DiningTable, x: number, y: number, tables: DiningTable[]) {
 // of whether it's free, and `describe` names it for screen readers and the hover note.
 export type FloorHeat = { level: Record<number, number>; describe: (t: DiningTable) => string };
 // `balcony` shows a size being tried out in the table editor before it's saved.
-export function FloorMap({ tables, selectedId, onPick, onMove, heat, onHover, balcony: trying }: { tables: DiningTable[]; selectedId?: number | null; onPick: (t: DiningTable) => void; onMove?: (t: DiningTable, x: number, y: number) => void; heat?: FloorHeat; onHover?: (t: DiningTable | null) => void; balcony?: Box | null }) {
+export function FloorMap({ tables: all, selectedId, onPick, onMove, heat, onHover, balcony: trying }: { tables: DiningTable[]; selectedId?: number | null; onPick: (t: DiningTable) => void; onMove?: (t: DiningTable, x: number, y: number) => void; heat?: FloorHeat; onHover?: (t: DiningTable | null) => void; balcony?: Box | null }) {
+  const tables = all.filter((t) => t.kind !== 'takeout'); // takeout tabs aren't on the floor
   const saved = useBalcony(tables), balcony = trying ?? saved;
   const svg = useRef<SVGSVGElement>(null), ids = useId().replace(/[^a-zA-Z0-9]/g, ''), shadow = `fm-shadow-${ids}`, floor = `fm-floor-${ids}`;
   const [drag, setDrag] = useState<{ id: number; dx: number; dy: number; x: number; y: number; moved: boolean } | null>(null);

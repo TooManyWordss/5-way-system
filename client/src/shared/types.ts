@@ -8,8 +8,8 @@ export type Party = { seated_at: string; guests: number; customer_tag: string | 
   // A waiter asked the cashier to bill this party out (cleared when they pay).
   bill_requested_at?: string | null; bill_requested_by?: string | null; bill_pay_by?: PayMethod | null };
 // `group`: tables joined for one bill (a family over several tables), this one included.
-export type DiningTable = { id: number; name: string; seats: number; x: number; y: number; w: number; h: number; party: Party | null; group?: { id: number; tables: { id: number; name: string }[] } | null };
-export type TableChoice = { id: number; name: string; guests: number; tag: 'vip' | 'repeat' | null; seatedAt: string };
+export type DiningTable = { kind?: 'table' | 'takeout'; id: number; name: string; seats: number; x: number; y: number; w: number; h: number; party: Party | null; group?: { id: number; tables: { id: number; name: string }[] } | null };
+export type TableChoice = { id: number; name: string; guests: number; tag: 'vip' | 'repeat' | null; seatedAt: string; takeout?: boolean };
 // qty 0: linked, amount not entered yet (nothing comes out of stock).
 export type Recipe ={ menu_item_id: number; inventory_item_id: number; qty: number; name: string; unit: string };
 export type PrepRow = { portion_id: number; ingredient_id: number; qty: number; name: string; unit: string };

@@ -105,6 +105,7 @@ app.post('/api/requests/order/:id/reject', requireRole('pos'), (req, res) => {
 app.post('/api/tables/:id/move', requireRole(...SELLERS), (req, res) => {
   const from = table(req.params.id), to = table(req.body?.toTableId);
   if (!from || !to) return res.status(404).json({ error: 'Table not found' });
+  if (from.kind === 'takeout' || to.kind === 'takeout') return res.status(400).json({ error: 'A takeout tab doesn’t move to a table' });
   if (!openTableOrders(from.id).length) return res.status(409).json({ error: `${from.name} has no party to move` });
   if (openTableOrders(to.id).length) return res.status(409).json({ error: `${to.name} is taken. Choose a free table.` });
   if (req.role === 'barista') {
