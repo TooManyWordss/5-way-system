@@ -17,7 +17,7 @@ export const ACCOUNT_LABEL = { owner: 'Owner', manager: 'Manager', viewer: 'View
 // The admin panel's pages a manager can be given, and the parts of the server each one uses.
 export const PAGES = {
   live: { label: 'Live panel', paths: ['/api/admin/screens', '/api/admin/tables', '/api/tables', '/api/floor'] },
-  overview: { label: 'Overview', paths: ['/api/admin/day', '/api/admin/history', '/api/admin/stores', '/api/admin/period'] },
+  overview: { label: 'Overview', paths: ['/api/admin/insights', '/api/admin/day', '/api/admin/history', '/api/admin/stores', '/api/admin/period'] },
   sales: { label: 'Sales & orders', paths: ['/api/admin/day', '/api/admin/sales-report', '/api/admin/shift-reports', '/api/orders', '/api/bills', '/api/pos'] },
   activity: { label: 'Activity history', paths: ['/api/admin/activity'] },
   performance: { label: 'Trends & events', paths: ['/api/admin/period', '/api/admin/events', '/api/admin/table-heat', '/api/admin/history'] },
@@ -28,7 +28,7 @@ export const PAGES = {
   messages: { label: 'Messages', paths: ['/api/admin/messages'] },
 };
 const INVENTORY_OFFICE = ['/api/inventory', '/api/admin/inventory', '/api/admin/recipes', '/api/admin/prep', '/api/menu'];
-const ALWAYS = ['/api/me', '/api/logout', '/api/login', '/api/admin/menu-changes']; // (the till's menu alerts go to everyone)
+const ALWAYS = ['/api/me', '/api/logout', '/api/login', '/api/admin/menu-changes', '/api/admin/price-rise']; // menu alerts go to everyone (price-rise.js limits undo to owners)
 // Only the Developer: the admin accounts, the admin password, and the Developer's Face ID / fingerprint.
 const DEVELOPER_ONLY = ['/api/admin/accounts', '/api/admin/password'];
 const under = (path, prefixes) => prefixes.some((p) => path === p || path.startsWith(`${p}/`));

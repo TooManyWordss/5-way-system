@@ -262,3 +262,29 @@ export function seedMerch20261210() {
     throw error;
   }
 }
+
+// Fries (Dec 10, 2026): each burger and Fiesta Strips comes with 100 g of fries, French Fries is 200 g and Truffle
+// Parmesan Fries 300 g, taken out of the "Fries" stock item (counted in kg, so 0.1 / 0.2 / 0.3). Runs once; sets
+// the amount even where the owner had linked fries with no amount yet.
+export const FRIES_GRAMS = [
+  ['Classic American Angus Cheese Burger', 100], ['Truffle Cheese Burger', 100], ['Double Cheese Burger', 100],
+  ['Spicy Fried Chicken Burger', 100], ['Fiesta Strips', 100], ['French Fries', 200], ['Truffle Parmesan Fries', 300],
+];
+export function seedFries20261210() {
+  if (currentStore() !== 'ambiente' || getSetting('inventory_fries_2026_12_10', '') === 'done') return;
+  const fries = db.prepare("SELECT id, unit FROM inventory_items WHERE lower(name) = 'fries' AND active = 1").get();
+  if (!fries) return; // tried again at the next start, once there's a Fries item
+  const perGram = /^(g|gram|grams)$/i.test(fries.unit.trim()) ? 1 : 0.001; // kg (or anything else) counts in kg
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const dish = db.prepare("SELECT id FROM menu_items WHERE name = ? AND active = 1 AND status = 'approved'");
+    const set = db.prepare(`INSERT INTO menu_recipes (menu_item_id, inventory_item_id, qty) VALUES (?, ?, ?)
+      ON CONFLICT (menu_item_id, inventory_item_id) DO UPDATE SET qty = excluded.qty`);
+    for (const [name, grams] of FRIES_GRAMS) { const m = dish.get(name); if (m) set.run(m.id, fries.id, Math.round(grams * perGram * 1000) / 1000); }
+    setSetting('inventory_fries_2026_12_10', 'done');
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
