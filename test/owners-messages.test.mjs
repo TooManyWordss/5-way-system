@@ -19,6 +19,11 @@ test('admin accounts: the Developer gives out Owner, Manager, Viewer and Invento
     assert.equal((await request('/api/admin/accounts', dev, { name: 'Vic', role: 'viewer', password: 'vic-viewer-12' })).status, 201);
     assert.equal((await request('/api/admin/accounts', dev, { name: 'Ivy', role: 'inventory', password: 'ivy-office-12' })).status, 201);
     const as = async (password) => (await request('/api/login', '', { role: 'admin', secret: password })).cookie;
+    // The admin login page offers the password box, and each account's own password signs in as them.
+    assert.equal((await request('/api/login-options?role=admin')).data.pin, true);
+    const mia = await request('/api/login', '', { role: 'admin', secret: 'mia-manager-1' });
+    assert.equal(mia.status, 200); assert.equal(mia.data.name, 'Mia');
+    assert.equal((await request('/api/login', '', { role: 'admin', secret: 'mia-manager-2' })).status, 401);
 
     // Owner: everything except the Developer's login and the accounts.
     const owner = await as('rico-owner-pass');

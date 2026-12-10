@@ -55,6 +55,10 @@ export function ScreenKeyboard() {
   const [layout, setLayout] = useState<Layout>('letters'), [shift, setShift] = useState(false);
   // A number box can't hold "12." while it's being typed, so the typed text is kept here.
   const numberText = useRef(new WeakMap<HTMLInputElement, string>()), board = useRef<HTMLDivElement>(null), repeat = useRef<number | undefined>(undefined);
+  // When a finger last went down on the keyboard. Some tablets (iPad Safari above all) take the focus off the box
+  // when a key is tapped, which would close the keyboard mid-word; within this moment the box gets it straight back.
+  const pressedAt = useRef(0), current = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  current.current = target;
 
   // Keeps the tablet's keyboard and the browser's extras away from every box, including ones that appear later.
   useEffect(() => {
@@ -77,11 +81,18 @@ export function ScreenKeyboard() {
       // A box focused before it was marked (it opened focused) is marked and focused again, so the tablet's keyboard closes.
       if (pref === 'screen' && el.dataset.kbRo !== '1' && !el.readOnly) { quiet(el); el.blur(); window.setTimeout(() => el.focus({ preventScroll: true }), 0); return; }
       if (pref === 'screen') quiet(el);
+      if (el === current.current) return; // the same box focused again (after a key tap): keep the letters, symbols or shift as they were
       setTarget(el); setLayout(layoutFor(el)); setShift(false);
       if (el instanceof HTMLInputElement && el.type === 'number') numberText.current.set(el, el.value);
     };
     // Leaving a box for anything but another box closes the keyboard.
-    const blur = () => window.setTimeout(() => { if (!typeable(document.activeElement)) setTarget(null); }, 0);
+    // A tap on the keyboard itself never closes it: the box being typed in is focused again.
+    const blur = (e: FocusEvent) => window.setTimeout(() => {
+      if (typeable(document.activeElement)) return;
+      const el = e.target as Element;
+      if (Date.now() - pressedAt.current < 1000 && typeable(el) && el.isConnected && el === current.current) { el.focus({ preventScroll: true }); return; }
+      setTarget(null);
+    }, 0);
     document.addEventListener('focusin', focus); document.addEventListener('focusout', blur);
     if (typeable(document.activeElement)) focus({ target: document.activeElement } as unknown as FocusEvent);
     return () => { document.removeEventListener('focusin', focus); document.removeEventListener('focusout', blur); };
@@ -104,6 +115,16 @@ export function ScreenKeyboard() {
     return () => cancelAnimationFrame(frame);
   }, [open, layout, target]);
   useEffect(() => () => document.body.classList.remove('kb-open'), []);
+  useEffect(() => {
+    const el = board.current; if (!el) return;
+    const hold = (e: Event) => { if (e.cancelable) e.preventDefault(); }; // the key already acted on pointerdown
+    // A press anywhere else (Save, another box, a page) lets the keyboard close as usual.
+    const mark = (e: Event) => { pressedAt.current = el.contains(e.target as Node) ? Date.now() : 0; };
+    document.addEventListener('pointerdown', mark, true); el.addEventListener('mousedown', hold, true); el.addEventListener('touchstart', hold, { capture: true, passive: false });
+    return () => { document.removeEventListener('pointerdown', mark, true); el.removeEventListener('mousedown', hold, true); el.removeEventListener('touchstart', hold, true); };
+  }, [open]);
+  // Closing on purpose (Hide, Enter, the computer's keyboard) isn't undone by the focus guard above.
+  const close = (el: HTMLInputElement | HTMLTextAreaElement) => { pressedAt.current = 0; el.blur(); };
 
   // What's typed in a number box so far, unless something else changed the box since.
   const typedNumber = (el: HTMLInputElement) => { const typed = numberText.current.get(el); return typed != null && Number(typed.replace(/\.$/, '') || 0) === Number(el.value || 0) ? typed : el.value; };
@@ -133,9 +154,9 @@ export function ScreenKeyboard() {
     if (el instanceof HTMLTextAreaElement) return type('\n');
     // Enter does what it does on a real keyboard: other listeners see it, and a form is sent.
     const allowed = el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    if (allowed && el.form) el.form.requestSubmit(); else if (allowed) el.blur();
+    if (allowed && el.form) el.form.requestSubmit(); else if (allowed) close(el);
   };
-  const toTablet = () => { try { localStorage.setItem(prefKey(), 'system'); } catch { /* this visit only */ } const el = target; setPref('system'); if (el) { restore(el); el.blur(); window.setTimeout(() => el.focus(), 50); } };
+  const toTablet = () => { try { localStorage.setItem(prefKey(), 'system'); } catch { /* this visit only */ } const el = target; setPref('system'); if (el) { restore(el); close(el); window.setTimeout(() => el.focus(), 50); } };
 
   // Keys act on press, without taking the focus from the box. Holding ⌫ keeps deleting.
   const press = (action: () => void, hold = false) => (e: PointerEvent) => {
@@ -154,7 +175,7 @@ export function ScreenKeyboard() {
     <div className="kb-bar"><span className="kb-for">{label || target!.getAttribute('placeholder') || target!.getAttribute('aria-label') || ''}</span>
       {!numeric && key(layout === 'letters' ? '123' : 'ABC', () => setLayout(layout === 'letters' ? 'symbols' : 'letters'), 'kb-small', layout === 'letters' ? 'Numbers and symbols' : 'Letters')}
       {!touch() && key('Computer keyboard', toTablet, 'kb-small', 'Use the computer’s keyboard')}
-      {key('Hide ⌄', () => target!.blur(), 'kb-small', 'Hide the keyboard')}</div>
+      {key('Hide ⌄', () => close(target!), 'kb-small', 'Hide the keyboard')}</div>
     {numeric ? <div className="kb-pad">
       {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => key(d, () => type(d)))}
       {layout === 'decimal' ? key('.', () => type('.')) : <span/>}{key('0', () => type('0'))}{key('⌫', back, 'kb-back', 'Delete', true)}

@@ -103,6 +103,7 @@ app.post('/api/login', (req, res) => {
   }
 
   const shared = pinAllowed(role) && secretFor(role);
+  if (!shared && role === 'admin') return fail(401, 'Wrong password'); // only account passwords open it
   if (!shared && !isCode(secret)) {
     return res.status(403).json({ error: secretFor(role)
       ? 'The shared PIN is turned off. Use your own staff code, Face ID or fingerprint.'

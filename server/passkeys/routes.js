@@ -77,7 +77,9 @@ app.get('/api/login-options', (req, res) => {
     .get(role);
   // Staff with their own PIN can always use the PIN box, even when the shared screen PIN is off.
   const staffPins = role !== 'admin' && !!db.prepare(`SELECT 1 FROM staff WHERE ${HAS_ROLE} AND active = 1 AND (code IS NOT NULL OR code_hash IS NOT NULL)`).get(role);
-  res.json({ pin: (pinAllowed(role) && !!secretFor(role)) || staffPins, passkeys: n > 0 });
+  // Admin accounts sign in with their own password, so the admin login keeps its password box while any exist.
+  const accountPasswords = role === 'admin' && !!db.prepare('SELECT 1 FROM staff WHERE active = 1 AND admin_role IS NOT NULL AND owner_password IS NOT NULL').get();
+  res.json({ pin: (pinAllowed(role) && !!secretFor(role)) || staffPins || accountPasswords, passkeys: n > 0 });
 });
 
 // Who is signed in on this device.
