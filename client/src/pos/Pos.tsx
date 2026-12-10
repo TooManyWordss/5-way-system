@@ -188,7 +188,7 @@ export function Pos({ role }: { role: 'pos' | 'barista' }) {
       try {
         // Café Ambiente's logo heads the customer's receipt (384 dots across 58 mm paper, 576 across 80 mm).
         const logo = parts.receipt && printLogo && STORE==='ambiente' ? await receiptLogo('/brand/logo.png', paper==='58'?384:576) : null;
-        const receipt = parts.receipt ? [encodeReceipt({...o,label,discount_label:discountLabel(o),discount_lines:discountDetails(o)?.lines,discount_ids:discountDetails(o)?.ids}, {name:menuData?.receipt?.name??STORE_NAME,title:menuData?.receipt?.title,header:menuData?.receipt?.header,footer:menuData?.receipt?.footer,logo}, {...options,drawer:openDrawer&&!o.reprint&&!o.test})] : [];
+        const receipt = parts.receipt ? [encodeReceipt({...o,label,discount_label:discountLabel(o),discount_lines:discountDetails(o)?.lines,discount_ids:discountDetails(o)?.ids}, {name:menuData?.receipt?.name??STORE_NAME,title:menuData?.receipt?.title,header:menuData?.receipt?.header,footer:menuData?.receipt?.footer,logo}, {...options,drawer:openDrawer&&!o.reprint&&!o.test&&!o.heading})] : [];
         // Each station's slip comes off on its own: cut, or a tear line with room to tear.
         const copy = parts.copy ? [...(parts.receipt&&!cutPaper?[tearOff(options)]:[]), encodeOrderCopy({...o,label}, options)] : [];
         const slips = parts.slips.flatMap((at,n)=>[...((parts.receipt||parts.copy||n)&&!cutPaper?[tearOff(options)]:[]), encodeKitchenSlip({...o,label,prep:at,items:prepLines(o,at)}, options)]);
@@ -205,8 +205,10 @@ export function Pos({ role }: { role: 'pos' | 'barista' }) {
   // One after another, so the printer (or the print screen) takes them one at a time.
   // Jobs from other tablets print one at a time, with a moment between them for the print screen to take each.
   takeover.current = (job:any) => { const run=takeoverQueue.current.then(()=>printTaken(job)).then(async ok=>{ if(ok) await new Promise(r=>window.setTimeout(r,700)); return ok; }); takeoverQueue.current=run.catch(()=>false); return run; };
-  const printTaken = async ({ slips, copy, shared }:{ slips?: any[]; copy?: any; shared?: boolean }) => {
+  const printTaken = async ({ slips, copy, shared, bill }:{ slips?: any[]; copy?: any; shared?: boolean; bill?: any }) => {
     if (!ownPrinter) return false;
+    // A table's bill before they pay (asked for by a waiter, or Print bill on any tablet).
+    if (bill) { setLastReceipt(bill); await sendPrint(bill); notify(`${bill.table_name}’s bill printed`); return true; }
     // The cashier's copy of an order taken on another tablet (a waiter's), food and drinks with their totals.
     if (copy) { setLastReceipt(copy); await sendPrint(copy,{receipt:false,slips:[],copy:true}); if (!slips?.length) return true; await new Promise(r=>window.setTimeout(r,600)); }
     if ((kitchenSlip==='never' && !shared) || !slips?.length) return !!copy;
@@ -219,7 +221,9 @@ export function Pos({ role }: { role: 'pos' | 'barista' }) {
     return true;
   };
   // A waiter asks for a table's bill; the cashier's till shows it until they bill the table out (or dismiss it).
-  async function requestBill(t:DiningTable,payBy:PayMethod,staffCode=''){try{await api(`/api/tables/${t.id}/request-bill`,{method:'POST',body:{paymentMethod:payBy,...(staffCode?{staffCode}:{})}});notify(`Bill requested for ${t.name} · paying by ${paymentLabel(payBy)} · the cashier bills them out`);void loadTables();}catch(e){notify((e as Error).message);}}
+  async function requestBill(t:DiningTable,payBy:PayMethod,staffCode=''){try{const r=await api<{printed?:boolean}>(`/api/tables/${t.id}/request-bill`,{method:'POST',body:{paymentMethod:payBy,...(staffCode?{staffCode}:{})}});notify(r.printed?`Bill requested for ${t.name} · paying by ${paymentLabel(payBy)} · the bill is printing on the cashier printer`:`Bill requested for ${t.name} · paying by ${paymentLabel(payBy)} · the bill didn’t print: tap Print bill to try again`);void loadTables();}catch(e){notify((e as Error).message);}}
+  // The table's bill on paper before they pay, on the cashier printer (from the till or a waiter tablet).
+  async function printTableBill(t:DiningTable){try{const r=await api<{message:string}>(`/api/tables/${t.id}/print-bill`,{method:'POST',body:{},timeoutMs:20_000});notify(r.message);}catch(e){notify((e as Error).message);}}
   // A party moves to another table: the cashier moves it now; a waiter's move goes to the cashier for approval.
   function moveTable(from:DiningTable,to:DiningTable){ signed(`${waiter?'Ask to move':'Move'} ${from.name} to ${to.name}`, waiter?'Ask the cashier':'Move', async code=>{ try{ const r=await api<{message:string}>(`/api/tables/${from.id}/move`,{method:'POST',body:{toTableId:to.id,...(code?{staffCode:code}:{})}}); notify(r.message); void loadTables(); }catch(e){ notify((e as Error).message); } }); }
   // A family over several tables: join them for one bill (the cashier or a waiter, straight away), or split one off.
@@ -296,7 +300,7 @@ export function Pos({ role }: { role: 'pos' | 'barista' }) {
         {status&&<div className="sale-done" role="status"><span>{status}</span>{lastReceipt&&!['voided','open'].includes(lastReceipt.status)&&!lastReceipt.heading&&<button className="btn small" onClick={()=>printReceipt(lastReceipt)}>Print again</button>}</div>}
         {pendingOrders.length>0&&<p className="status warn">{pendingOrders.filter(o=>!o.error).length>0?`${pendingOrders.filter(o=>!o.error).length} sale(s) saved on this device — sending automatically when online.`:`${pendingOrders.length} sale(s) were rejected by the server (${pendingOrders[0]?.error}). Tell the owner.`}</p>}
         <div className="seats-head"><div><h1>Where are the customers sitting?</h1><p className="hint">Tap a table to start. Orange tables are taken: tap one to add to it or {waiter?'ask for the bill':'bill out'}. {shownTables.filter(t=>t.party).length} of {tables.length} taken.</p></div>{!waiter&&<button className="btn big" onClick={()=>startOrder(null)}>Takeout · no table</button>}</div>
-        <TablesBoard quickSeat tables={shownTables} chosenId={table?.id} onChoose={setAskTable} onBillOut={setBillFor} onMove={moveTable} onJoin={joinTables} onUnjoin={unjoinTable} onRequestBill={waiter?(t,m)=>{if(!needCode)return void requestBill(t,m);setAskedCode('');setCodeAsk({title:`Request ${t.name}’s bill · ${paymentLabel(m)}`,run:c=>void requestBill(t,m,c)});}:undefined}/>
+        <TablesBoard quickSeat tables={shownTables} chosenId={table?.id} onChoose={setAskTable} onBillOut={setBillFor} onMove={moveTable} onJoin={joinTables} onUnjoin={unjoinTable} onPrintBill={t=>void printTableBill(t)} onRequestBill={waiter?(t,m)=>{if(!needCode)return void requestBill(t,m);setAskedCode('');setCodeAsk({title:`Request ${t.name}’s bill · ${paymentLabel(m)}`,run:c=>void requestBill(t,m,c)});}:undefined}/>
       </div>}
       {showPay&&<div className="view pay-view">
         <section className="pay-summary"><h2>{table?`${table.name} · ${table.guests} guest${table.guests===1?'':'s'}`:'Takeout'}</h2><ul className="summary-lines">{cartLines.map(l=><li key={l.key}><span>{l.qty} × {l.name}{l.note&&<small className="line-note-text">{l.note}</small>}</span><span>{money(l.price*l.qty)}</span></li>)}</ul><dl className="totals"><dt hidden={!taxRate&&!bill.discount_cents}>Subtotal</dt><dd hidden={!taxRate&&!bill.discount_cents}>{money(subtotal)}</dd>{bill.discount_cents>0&&<><dt>Discount{manualDiscount?.label?` · ${manualDiscount.label}`:''}</dt><dd>−{money(bill.discount_cents)}</dd></>}<dt hidden={!taxRate}>Tax</dt><dd hidden={!taxRate}>{money(tax)}</dd><dt className="grand">Total</dt><dd className="grand">{money(total)}</dd></dl><button className="btn" onClick={()=>setStep('order')}>‹ Back to order</button></section>

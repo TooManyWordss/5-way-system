@@ -4,7 +4,7 @@ import { dayRange, money } from '../core/dates.js';
 import { db } from '../core/db.js';
 import { resized, tableSize } from './seed.js';
 import { attachItems, logActivity, saleTime } from '../sales/orders.js';
-import { app, notifyOwnerOverview, storeBroadcast } from '../core/http.js';
+import { app, askPrinter, handToTill, notifyOwnerOverview, storeBroadcast } from '../core/http.js';
 import { NEEDS_REFERENCE, paymentLabel, paymentMethod, paymentReference, tableBill, tableSections } from '../../dining-domain.js';
 import { getSetting, setSetting } from '../core/settings.js';
 
@@ -114,9 +114,41 @@ app.post('/api/tables/:id/unjoin', requireRole(...SELLERS), (req, res) => {
   res.json({ ok: true, message: `${table.name} is on its own bill again` });
 });
 
+// ---------- The bill, printed before they pay ----------
+// When a table asks for the bill, the customer sees it on paper first: every unpaid order (all the joined tables'),
+// item by item, with the total. It prints on the cashier printer, wherever that is, headed BILL - NOT YET PAID, and
+// doesn't open the cash drawer. The cashier still takes the payment in Bill out, which prints the receipt.
+export function billToPrint(tableId) {
+  const ids = groupIds(tableId), orders = attachItems(openTableOrders(ids).filter((o) => o.status === 'open'));
+  if (!orders.length) return null;
+  const bill = tableBill(orders, null, TAX_RATE), names = [...new Set(orders.map((o) => o.table_name))];
+  const guests = names.reduce((n, name) => n + Math.max(...orders.filter((o) => o.table_name === name).map((o) => o.guests ?? 0)), 0);
+  return {
+    heading: 'BILL - NOT YET PAID', status: 'open', station: 'cashier', receipt_label: orders.map((o) => receiptLabel(o)).join(', '),
+    table_name: ids.length > 1 ? groupName(ids) : orders[0].table_name, guests: guests || null, created_at: new Date().toISOString(),
+    items: orders.flatMap((o) => o.items.filter((i) => i.qty > 0)), sections: tableSections(orders),
+    subtotal_cents: bill.subtotal_cents, discount_cents: 0, tax_cents: bill.tax_cents, total_cents: bill.total_cents,
+  };
+}
+// True when the cashier printer (or, failing that, the till) printed it.
+export async function printBill(tableId) {
+  const bill = billToPrint(tableId);
+  if (!bill) return null;
+  return (await askPrinter('cashier', { slips: [], bill })) || (await handToTill({ slips: [], bill }));
+}
+app.post('/api/tables/:id/print-bill', requireRole(...SELLERS), async (req, res) => {
+  const table = db.prepare('SELECT * FROM floor_tables WHERE id = ? AND active = 1').get(Number(req.params.id));
+  if (!table) return res.status(404).json({ error: 'Table not found' });
+  const ids = groupIds(table.id), name = ids.length > 1 ? groupName(ids) : table.name, printed = await printBill(table.id);
+  if (printed === null) return res.status(409).json({ error: `${name} has nothing to pay` });
+  if (!printed) return res.status(503).json({ error: `The cashier printer didn’t print ${name}’s bill. Check that the till is open and its printer is connected.` });
+  logActivity(req, 'table.bill_printed', `Printed ${name}’s bill before payment`);
+  res.json({ ok: true, message: `${name}’s bill printed on the cashier printer` });
+});
+
 // A waiter asks for a table's bill, saying whether they'll pay by cash or card. The cashier's till shows the
 // request and opens Bill out with that method picked; the cashier takes the payment (the waiter can't). The request clears once they pay, or when the cashier dismisses it.
-app.post('/api/tables/:id/request-bill', requireRole(...SELLERS), (req, res) => {
+app.post('/api/tables/:id/request-bill', requireRole(...SELLERS), async (req, res) => {
   const table = db.prepare('SELECT * FROM floor_tables WHERE id = ? AND active = 1').get(Number(req.params.id));
   if (!table) return res.status(404).json({ error: 'Table not found' });
   if (!openTableOrders(groupIds(table.id)).some((o) => o.status === 'open')) return res.status(409).json({ error: `${table.name} has nothing to pay` });
@@ -125,7 +157,9 @@ app.post('/api/tables/:id/request-bill', requireRole(...SELLERS), (req, res) => 
   logActivity(req, 'table.bill_requested', `${by} asked for ${table.name}'s bill (paying by ${paymentLabel(payBy)})`);
   announceTables();
   storeBroadcast('pos').emit('bill.requested', { table_id: table.id, table_name: table.name, by, pay_by: payBy });
-  res.json({ ok: true });
+  // The bill prints at once, so it's ready to take to the table.
+  const printed = await printBill(table.id).catch(() => false);
+  res.json({ ok: true, printed: !!printed });
 });
 app.delete('/api/tables/:id/request-bill', requireRole('pos'), (req, res) => {
   for (const id of groupIds(req.params.id)) clearBillRequest(id);
