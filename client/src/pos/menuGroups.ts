@@ -17,8 +17,9 @@ export function groupMenu(items: MenuItem[]): MenuGroup[] {
 }
 
 // The category list reads as three short groups instead of one long column.
-export const SECTIONS = ['Drinks', 'Food', 'Bar'] as const;
+export const SECTIONS = ['Drinks', 'Food', 'Bar', 'Extras'] as const;
 export function sectionOf(category: string): (typeof SECTIONS)[number] {
+  if (/add-?ons?|merch/i.test(category)) return 'Extras';
   if (/wine|whisk|beer|cocktail|spirit|liquor|vodka|rum|gin|tequila|shot/i.test(category)) return 'Bar';
   if (/frappe|coffee|tea|smoothie|chocolate|juice|drink|soda|shake|latte|milk/i.test(category)) return 'Drinks';
   return 'Food';

@@ -98,6 +98,7 @@ addMissingColumns('menu_items', {
   per_grams: 'INTEGER', // sold by weight: the price buys this many grams (see weighed.js); NULL = by the piece
   sizes: 'TEXT', // weight bands of a weighed item, e.g. "S<60,M<100,L"
   description: 'TEXT', // the owner's own description of the dish; NULL = the menu's standard one
+  addon_for: 'TEXT', // an add-on (Honey, Extra Gravy…): offered first with drink | food | both; NULL = not an add-on
 });
 addMissingColumns('orders', {
   status: "TEXT NOT NULL DEFAULT 'paid'", // paid | open (a table's order, paid at bill out) | voided

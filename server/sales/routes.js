@@ -58,7 +58,7 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const lines = [];
   const rungUpAt = saleTime(createdAt);
   const picked = new Set();
-  for (const { menuItemId, qty, note: rawNote, grams: typedGrams, pieceId } of items) {
+  for (const { menuItemId, qty, note: rawNote, grams: typedGrams, pieceId, forMenuItemId } of items) {
     const menuItem = findSellable.get(Number(menuItemId));
     if (!menuItem) return res.status(400).json({ error: `Item ${menuItemId} is not on the menu` });
     // A sale saved offline before the item ran out still goes through.
@@ -78,7 +78,11 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
     const grams = piece ? piece.grams : typedGrams;
     const sold = sellAs(menuItem, grams);
     if (typeof sold === 'string') return res.status(400).json({ error: sold });
-    lines.push({ menuItem, qty, note, station: prepStation(menuItem), ...sold, piece_id: piece?.id ?? null });
+    // An add-on (Honey, Extra Gravy…) added to a drink or dish says which one, and goes to the station making it.
+    const parent = menuItem.addon_for && forMenuItemId != null ? findSellable.get(Number(forMenuItemId)) : null;
+    if (parent && note && `for ${parent.name}, ${note}`.length > NOTE_MAX) return res.status(400).json({ error: `The note on ${menuItem.name} is too long (${NOTE_MAX} characters at most)` });
+    const station = parent ? prepStation(parent) ?? prepStation(menuItem) : prepStation(menuItem);
+    lines.push({ menuItem, qty, note: parent ? `for ${parent.name}${note ? `, ${note}` : ''}` : note, station, ...sold, piece_id: piece?.id ?? null });
   }
 
   let bill;

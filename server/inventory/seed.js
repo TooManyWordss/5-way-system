@@ -236,3 +236,29 @@ export function seedSheets20261205() {
     throw error;
   }
 }
+
+// The café's mugs (Dec 10, 2026): each is a stock item, linked to its menu item, so selling one takes one out of
+// stock. They start at 0 until the owner counts them in. Runs once.
+export function seedMerch20261210() {
+  if (currentStore() !== 'ambiente' || getSetting('inventory_merch_2026_12_10', '') === 'done') return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const now = new Date().toISOString();
+    for (const name of ['Mug Doce', 'Mug Grande']) {
+      const menu = db.prepare("SELECT id FROM menu_items WHERE name = ? AND category = 'Merchandise' AND active = 1 AND status = 'approved'").get(name);
+      let id = db.prepare('SELECT id FROM inventory_items WHERE lower(name) = lower(?) AND active = 1').get(name)?.id;
+      if (!id) {
+        id = Number(db.prepare(
+          `INSERT INTO inventory_items (name, unit, quantity, threshold, created_at, updated_at, updated_by, kind, section)
+           VALUES (?, 'pcs', 0, 2, ?, ?, 'Merchandise', 'supply', 'Supplies')`
+        ).run(name, now, now).lastInsertRowid);
+      }
+      if (menu) db.prepare('INSERT OR IGNORE INTO menu_recipes (menu_item_id, inventory_item_id, qty) VALUES (?, ?, 1)').run(menu.id, id);
+    }
+    setSetting('inventory_merch_2026_12_10', 'done');
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}

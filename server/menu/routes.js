@@ -13,7 +13,7 @@ import { app, storeBroadcast } from '../core/http.js';
 app.get('/api/menu', (req, res) => {
   const items = db
     .prepare(
-      `SELECT id, name, category, price_cents, sends_to_kitchen, per_grams, sizes, description, unavailable_since IS NULL AS available FROM menu_items
+      `SELECT id, name, category, price_cents, sends_to_kitchen, per_grams, sizes, description, addon_for, unavailable_since IS NULL AS available FROM menu_items
         WHERE active = 1 AND status = 'approved' ORDER BY id`
     )
     .all();

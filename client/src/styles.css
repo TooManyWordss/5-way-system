@@ -676,3 +676,14 @@ body.kb-open .dialog-backdrop{bottom:var(--kb-h)}body.kb-open .toast{bottom:calc
 .drink-sizes .size-rows th{text-align:left;font-size:.85rem;color:var(--muted);padding:4px}
 .drink-sizes .size-rows td{padding:4px}
 .drink-sizes .size-rows input[type=number],.drink-sizes .size-rows td:first-child input{width:100%;min-width:70px}
+/* Add-ons: a line's extras sit under it, and the picker lists the usual ones first. */
+.cart-line.addon-line{padding-left:18px;font-size:.92em}
+.cart-line .addon-for{display:block;color:var(--muted);font-size:.8em;font-weight:400}
+.line-note-btn.addon-btn{margin-left:4px}
+.addon-picker{display:grid;gap:10px;min-width:min(420px,80vw)}
+.addon-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.addon-row{display:flex;align-items:center;gap:8px}
+.addon-row.first-other{margin-top:10px;padding-top:10px;border-top:1px dashed var(--border)}
+.addon-row .addon-add{flex:1;display:flex;justify-content:space-between;gap:10px;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);font:inherit;cursor:pointer}
+.addon-row.chosen .addon-add{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.addon-row .addon-add:disabled{opacity:.5;cursor:default}

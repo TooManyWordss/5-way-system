@@ -86,6 +86,22 @@ Bottled Water|Still drinking water served in its sealed bottle. The brand and bo
 Coke Zero|Coca-Cola Zero Sugar, the cola with no sugar, served in its can or bottle or poured over ice. It tastes close to regular Coke; the serving size depends on what the café stocks.
 Coke Float|Cola topped with a scoop of vanilla ice cream, so the ice cream foams and melts into the drink. It is a sweet, creamy treat; the café's ice cream and serving size are not specified.
 `],
+  ['Add-ons', `
+Microwavable|A microwave-safe container for taking a drink or dish home and reheating it later. Ask for it when you order takeout or want to bring leftovers home; it is charged per container.
+Honey|A serving of honey added to a drink, for a gentle, floral sweetness instead of sugar or syrup. It suits teas, kalamansi and hot coffee; the amount added depends on the house serving.
+Shot Milk|An extra splash of milk added to a coffee or tea, for a softer, creamier cup. The type of milk used depends on what the café has on hand; ask the staff if you need a particular one.
+Steam Milk|A full serving of steamed milk, hot and lightly frothed, to drink on its own or add to another drink. The serving size and type of milk follow the café's own preparation.
+Syrup|A pump of flavored syrup, such as vanilla or caramel, added to a coffee or other drink to sweeten and flavor it. Ask the staff which syrup flavors are available today.
+Sauce|A drizzle or pump of sauce, such as chocolate or caramel sauce, added to a drink for a richer, dessert-like finish. The sauces on hand depend on the café's stock that day.
+Butter|An extra portion of butter served with a dish, to spread on bread or toast or melt over rice, steak or vegetables. The size of the portion follows the café's own serving.
+Extra Gravy|An extra serving of gravy on the side, to pour over rice, fried chicken, steak or mashed potato. The gravy follows the café's own recipe; ask the staff what it is made with.
+Mashed Potato|A side of creamy mashed potato, a classic match for steak, fried chicken and gravy. The café's recipe and seasoning are its own; ask the staff about the ingredients if needed.
+Roasted Cabbage|A side of cabbage roasted until tender with browned, slightly sweet edges. It is a hearty vegetable side for steak and grilled dishes; seasoning follows the café's own recipe.
+`],
+  ['Merchandise', `
+Mug Doce|A Café Ambiente coffee mug in the Doce (12oz) size, sold as merchandise to take home. It is a keepsake of the café; ask the staff to see the design and color before you buy.
+Mug Grande|A Café Ambiente coffee mug in the larger Grande (16oz) size, sold as merchandise to take home. It is a keepsake of the café; ask the staff to see the design and color before you buy.
+`],
   ['Smoothies', `
 Mango Banana|A smoothie combining mango's tropical sweetness with banana's mellow flavor and thick texture. The liquid base, fruit form and added sweetener are not specified.
 Strawberry Banana|A blended fruit drink pairing strawberry's sweet-tart flavor with banana's creamy texture. The menu does not identify the milk, yogurt or other blending liquid used.

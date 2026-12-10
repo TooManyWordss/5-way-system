@@ -146,6 +146,21 @@ Chips and Dip|259
 French Fries|199
 1 Cup Garlic Rice|119
 Extra Toast / Nachos / Dip / Egg|39`],
+  // Extras charged on top of a drink or dish (see ADDONS below), and the café's own merchandise.
+  ['Add-ons', '', `
+Microwavable|15
+Honey|10
+Shot Milk|15
+Steam Milk|120
+Syrup|15
+Sauce|30
+Butter|10
+Extra Gravy|30
+Mashed Potato|119
+Roasted Cabbage|199`],
+  ['Merchandise', '', `
+Mug Doce|250
+Mug Grande|300`],
   ['Sparkling Wine', '', `
 Moet & Chandon Champagne Brut|7499
 Juvé & Camps Cava 2018 Gran Reserva|2999
@@ -195,6 +210,12 @@ Margarita|599
 Frozen Mango Margarita|599`],
 ];
 
+// Which items each add-on is offered with first: drinks, food, or both (the till can still show them all).
+export const ADDONS = {
+  Microwavable: 'both', Honey: 'drink', 'Shot Milk': 'drink', 'Steam Milk': 'drink', Syrup: 'drink', Sauce: 'drink',
+  Butter: 'food', 'Extra Gravy': 'food', 'Mashed Potato': 'food', 'Roasted Cabbage': 'food',
+};
+
 // Steaks weighed at the till: the price above buys `perGrams` grams, and `sizes` are its weight bands (weighed.js).
 const BY_WEIGHT = {
   'Japanese Kobe A5 Wagyu Steak': { perGrams: 1, sizes: 'S<60,M<100,L' },
@@ -208,8 +229,8 @@ export const menuCatalog = sections.flatMap(([category, sizeList, rows]) => {
     return priceList.split(',').map((entry, index) => {
       const [size, price] = entry.includes(':') ? entry.split(':') : [sizes[index], entry];
       const name = size ? `${baseName} (${size})` : baseName;
-      const sendsToKitchen = !['Sparkling Wine', 'White Wine', 'Red Wine', 'Dessert Wine', 'Whiskey', 'Beer'].includes(category);
-      return { name, category, priceCents: Number(price) * 100, sendsToKitchen: Number(sendsToKitchen), ...BY_WEIGHT[name], ...getMenuDescription(category, baseName) };
+      const sendsToKitchen = !['Sparkling Wine', 'White Wine', 'Red Wine', 'Dessert Wine', 'Whiskey', 'Beer', 'Merchandise'].includes(category);
+      return { name, category, priceCents: Number(price) * 100, sendsToKitchen: Number(sendsToKitchen), ...BY_WEIGHT[name], ...(category === 'Add-ons' ? { addonFor: ADDONS[name] } : {}), ...getMenuDescription(category, baseName) };
     });
   });
 });

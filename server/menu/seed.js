@@ -55,6 +55,26 @@ if (getSetting('menu_drinks_version', '') !== '2026-12-08') {
     throw error;
   }
 }
+// Add-ons and merchandise (Dec 10, 2026): ten extras charged on top of a drink or dish, and two mugs.
+if (getSetting('menu_addons_version', '') !== '2026-12-10') {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const find = db.prepare("SELECT id FROM menu_items WHERE name = ? COLLATE NOCASE AND category = ? COLLATE NOCASE AND active = 1 AND status = 'approved'");
+    const insert = db.prepare('INSERT INTO menu_items (name, category, price_cents, sends_to_kitchen, addon_for) VALUES (?, ?, ?, ?, ?)');
+    const mark = db.prepare('UPDATE menu_items SET addon_for = ? WHERE id = ?');
+    for (const item of menuCatalog) {
+      if (!['Add-ons', 'Merchandise'].includes(item.category)) continue;
+      const found = find.get(item.name, item.category);
+      if (!found) insert.run(item.name, item.category, item.priceCents, item.sendsToKitchen, item.addonFor ?? null);
+      else if (item.addonFor) mark.run(item.addonFor, found.id);
+    }
+    setSetting('menu_addons_version', '2026-12-10');
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
 // Steaks sold by weight (Oct 29, 2026): the Wagyu drops "(per gram)" from its name, keeping its ID.
 if (getSetting('menu_weights_version', '') !== '2026-10-29') {
   db.exec('BEGIN IMMEDIATE');
