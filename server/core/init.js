@@ -3,7 +3,7 @@ import { storeContext, STORES } from './config.js';
 import { db, initSchema } from './db.js';
 import { seedTables } from '../tables/seed.js';
 import { seedMenu } from '../menu/seed.js';
-import { initRemitSchema } from '../remit/schema.js';
+import { initShiftSchema } from '../shifts/schema.js';
 import { initOwnerSchema } from '../owners/owners.js';
 import { initMessageSchema } from '../messages/schema.js';
 import { seedInventory, seedSheets20261205, seedMerch20261210 } from '../inventory/seed.js';
@@ -13,4 +13,4 @@ import { initRolesSchema } from '../staff/roles.js';
 import { initRequestSchema } from '../sales/request-store.js';
 import { initPieceSchema } from '../inventory/piece-store.js';
 
-for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); initPinSchema(); initRolesSchema(); initRequestSchema(); seedMenu(); seedInventory(); seedSheets20261205(); seedMerch20261210(); initPieceSchema(); seedTables(); seedStaff(); initDiningSchema(db); initRemitSchema(); initOwnerSchema(); initMessageSchema(); });
+for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); initPinSchema(); initRolesSchema(); initRequestSchema(); seedMenu(); seedInventory(); seedSheets20261205(); seedMerch20261210(); initPieceSchema(); seedTables(); seedStaff(); initDiningSchema(db); initShiftSchema(); initOwnerSchema(); initMessageSchema(); });

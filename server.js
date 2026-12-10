@@ -22,7 +22,7 @@ import './server/inventory/pieces.js';
 import './server/tables/routes.js';
 import './server/sales/routes.js';
 import './server/sales/requests.js';
-import './server/remit/routes.js';
+import './server/shifts/routes.js';
 import './server/owners/routes.js';
 import './server/messages/routes.js';
 import './server/kitchen/routes.js';
