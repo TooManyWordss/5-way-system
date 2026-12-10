@@ -7,8 +7,8 @@ import { attachItems, logActivity } from '../sales/orders.js';
 // ---------- Cashier shifts ----------
 // When the morning cashier hands over, they tap End my shift: the till's shift figures go back to ₱0 for the next
 // cashier. The Today panel still shows the whole day, and each shift's own report and orders; the owner sees the
-// shift reports for any day. A sale belongs to the shift in which it was paid (an open table, when it was rung up).
-const at = "COALESCE(paid_at, created_at)";
+// shift reports for any day. An order belongs to the shift in which it was ordered, even when the table pays later in the next shift.
+const at = 'created_at';
 const label = (start, n, all) => {
   const name = new Date(start).getHours() < 15 ? 'Morning' : 'Afternoon';
   const same = all.slice(0, n).filter((s) => s.name === name).length;
@@ -26,10 +26,10 @@ export function shiftReport(date = localDate(), station = 'cashier') {
     if (!end && !orders.length && !today) return;
     const paid = orders.filter((o) => o.status === 'paid'), sum = (list) => list.reduce((n, o) => n + o.total_cents, 0);
     const by = (m) => sum(paid.filter((o) => o.payment_method === m));
-    const cashiers = [...new Set(orders.flatMap((o) => [o.staff_name, o.billed_by_name]).filter(Boolean))];
+    const cashiers = [...new Set(orders.map((o) => o.staff_name).filter(Boolean))]; // who took the orders
     const s = {
       // The day's first shift runs from midnight; it's shown from its first sale.
-      start, opened_at: i === 0 && orders.length ? orders.at(-1).paid_at ?? orders.at(-1).created_at : start, end, current: today && !end, ended_by: ends[i]?.staff_name ?? null, cashiers,
+      start, opened_at: i === 0 && orders.length ? orders.at(-1).created_at : start, end, current: today && !end, ended_by: ends[i]?.staff_name ?? null, cashiers,
       revenue_cents: sum(paid), cash_cents: by('cash'), card_cents: by('card'), qr_cents: by('qr'), order_count: paid.length,
       void_count: orders.filter((o) => o.status === 'voided').length, void_cents: sum(orders.filter((o) => o.status === 'voided')),
       open_cents: sum(orders.filter((o) => o.status === 'open')), orders,

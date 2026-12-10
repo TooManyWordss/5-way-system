@@ -40,7 +40,7 @@ export function ShiftsPanel({ signed, notify, canEnd }: { signed: (title: string
     <Panel title="Sold this shift"><Table headers={['Item', 'Qty', 'Sales']}>{sold.map((i) => <tr key={i.name}><td>{i.name}</td><td className="num">{i.qty}</td><td className="num">{money(i.revenue_cents)}</td></tr>)}</Table>{!sold.length && <p className="hint">Nothing sold yet this shift.</p>}</Panel>
     {confirm && now && <Dialog title={`End the ${now.name.toLowerCase()} shift?`} onClose={() => setConfirm(false)}>
       <p className="confirm-text">This shift: <strong>{money(now.revenue_cents)}</strong> from {now.order_count} order{now.order_count === 1 ? '' : 's'} · cash {money(now.cash_cents)} · card {money(now.card_cents)} · QR {money(now.qr_cents)}</p>
-      {now.open_cents > 0 && <p className="status warn">{money(now.open_cents)} is still on open tables. It counts in the shift in which it’s paid.</p>}
+      {now.open_cents > 0 && <p className="status warn">{money(now.open_cents)} is still on open tables ordered this shift. It counts in this shift once they pay.</p>}
       <p className="hint">The shift’s report is kept on the Today panel and for the owner. The next sale starts a new shift at ₱0.</p>
       <div className="sheet-actions"><button className="btn big" onClick={() => setConfirm(false)}>Not yet</button><button className="btn primary big" onClick={end}>End my shift</button></div>
     </Dialog>}
@@ -57,7 +57,7 @@ function itemsSold(orders: Order[]) {
 export function ShiftList({ shifts, title }: { shifts: Shift[]; title: string }) {
   const [open, setOpen] = useState<number | null>(null);
   return <Panel title={title}>
-    {!shifts.length ? <p className="hint">No shifts on this day.</p> : <Table headers={['Shift', 'Time', 'Cashier', 'Sales', 'Cash', 'Card', 'QR', 'Orders', 'Voided', '']}>
+    {!shifts.length ? <p className="hint">No shifts on this day.</p> : <Table headers={['Shift', 'Time', 'Taken by', 'Sales', 'Cash', 'Card', 'QR', 'Orders', 'Voided', '']}>
       {shifts.map((s, n) => <Fragment key={s.start}>
         <tr className={s.current ? 'shift-current' : ''}>
           <td><strong>{s.name}</strong>{s.current && <span className="pill ready">Now</span>}</td>
@@ -68,8 +68,8 @@ export function ShiftList({ shifts, title }: { shifts: Shift[]; title: string })
           <td><button className="btn small" onClick={() => setOpen(open === n ? null : n)}>{open === n ? 'Hide' : 'Orders'}</button></td>
         </tr>
         {open === n && <tr className="detail"><td colSpan={10}>{s.orders.length ? <ul className="shift-orders">{s.orders.map((o) => <li key={o.id} className={o.status}>
-          <span className="so-time">{time(o.paid_at ?? o.created_at)}</span><span>#{receipt(o)}{o.table_name ? ` · ${o.table_name}` : ''}{o.staff_name ? ` · ${o.staff_name}` : ''}<small className="muted"> · {o.items.map((i) => `${i.qty} ${i.name}`).join(', ')}</small></span>
-          <span className="so-pay">{o.status === 'voided' ? 'Voided' : o.status === 'open' ? 'Not paid yet' : paymentLabel(o.payment_method)}</span><span className="num">{money(o.total_cents)}</span>
+          <span className="so-time">{time(o.created_at)}</span><span>#{receipt(o)}{o.table_name ? ` · ${o.table_name}` : ''}{o.staff_name ? ` · ${o.staff_name}` : ''}<small className="muted"> · {o.items.map((i) => `${i.qty} ${i.name}`).join(', ')}</small></span>
+          <span className="so-pay">{o.status === 'voided' ? 'Voided' : o.status === 'open' ? 'Not paid yet' : `${paymentLabel(o.payment_method)}${o.paid_at && time(o.paid_at) !== time(o.created_at) ? ` · paid ${time(o.paid_at)}` : ''}`}</span><span className="num">{money(o.total_cents)}</span>
         </li>)}</ul> : <p className="hint">No orders in this shift.</p>}</td></tr>}
       </Fragment>)}
     </Table>}
