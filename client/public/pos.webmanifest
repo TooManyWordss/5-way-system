@@ -1,6 +1,6 @@
 {
-  "name": "Café Ambiente POS",
-  "short_name": "POS",
+  "name": "Café Ambiente Cashier",
+  "short_name": "Cashier",
   "start_url": "/pos",
   "scope": "/",
   "display": "standalone",

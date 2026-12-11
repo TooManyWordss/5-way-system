@@ -23,7 +23,7 @@ function App(){
   const loginRole=(['pos','barista','kitchen','inventory','admin'].includes(params.get('role')??'')?params.get('role'):'admin') as Role;
   useEffect(()=>{
     const role:Role|undefined=path==='/login'||path==='/login.html'?loginRole:(['pos','barista','kitchen','inventory','admin'].includes(path.slice(1))?path.slice(1) as Role:undefined);
-    document.title=role?`${STORE_NAME} · ${roleName[role]}`:path==='/terminal/all'?`${STORE_NAME} · All screens`:`${STORE_NAME} · POS System`;
+    document.title=role?`${STORE_NAME} · ${roleName[role]}`:path==='/terminal/all'?`${STORE_NAME} · All screens`:`${STORE_NAME} · Cashier System`;
     if(STORE==='rairock'){
       document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute('href','/rairock/brand/icon-512.png');
       document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]')?.setAttribute('href','/rairock/brand/icon-512.png');

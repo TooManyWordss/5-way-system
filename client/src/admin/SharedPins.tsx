@@ -8,7 +8,7 @@ type Props = {
   request: (url: string, options: { method: string; body: unknown }) => Promise<unknown>;
 };
 const roles: PinRole[] = ['pos', 'barista', 'kitchen', 'inventory'];
-const labels: Record<PinRole, string> = { pos: 'POS', barista: 'Waiter', kitchen: 'Kitchen', inventory: 'Inspector' };
+const labels: Record<PinRole, string> = { pos: 'Cashier', barista: 'Waiter', kitchen: 'Kitchen', inventory: 'Inspector' };
 
 export default function SharedPins({ security, refresh, notify, request }: Props) {
   const [editing, setEditing] = useState<PinRole | null>(null);

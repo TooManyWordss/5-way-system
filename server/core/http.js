@@ -85,10 +85,10 @@ app.use('/fonts', express.static(path.join(__dirname, 'client', 'public', 'fonts
 app.get('/:role.webmanifest', (req, res, next) => {
   const role = req.params.role;
   if (req.store !== 'rairock' || !Object.hasOwn(PAGE, role)) return next();
-  const icon = '/rairock/brand/icon-512.png';
+  const icon = '/rairock/brand/icon-512.png', screen = { pos: 'Cashier', barista: 'Waiter', kitchen: 'Kitchen', inventory: 'Inventory', admin: 'Admin' }[role] ?? role;
   res.type('application/manifest+json').json({
-    name: `RaiRock Seafoods ${role.toUpperCase()}`,
-    short_name: `RaiRock ${role}`,
+    name: `RaiRock Seafoods ${screen}`,
+    short_name: `RaiRock ${screen}`,
     start_url: `/rairock/${role}`,
     scope: '/rairock/',
     display: role === 'kitchen' || role === 'barista' ? 'fullscreen' : 'standalone',
