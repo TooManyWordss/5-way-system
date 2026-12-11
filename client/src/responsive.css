@@ -84,3 +84,22 @@ label.check input[type=checkbox],label.check input[type=radio]{width:auto;min-wi
 /* The opened order stays in view and wraps on phones, while the table itself scrolls sideways. */
 .table-visits tr.detail td{padding:0}
 .table-visits .detail-items{white-space:normal;position:sticky;left:0;box-sizing:border-box;width:min(100%,calc(100vw - 72px));padding:10px 12px;margin:0}
+/* Sales & orders → Tables: a card per table to compare, then the chosen table's customers. */
+.table-visits .tv-total{display:flex;flex-wrap:wrap;gap:6px 18px;padding:10px 12px;margin-bottom:10px;border-radius:12px;background:var(--surface-2)}
+.table-visits .tv-sort{margin-bottom:10px}
+.table-visits .tv-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));gap:8px}
+.table-visits .tv-card{display:grid;gap:3px;text-align:left;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);font:inherit;cursor:pointer;min-width:0}
+.table-visits .tv-card.active{border-color:var(--text);box-shadow:0 0 0 2px var(--text) inset}
+.table-visits .tv-card.empty{opacity:.55}
+.table-visits .tv-name{font-weight:800;display:flex;flex-wrap:wrap;gap:4px;align-items:center;overflow-wrap:anywhere}
+.table-visits .tv-name .pill{font-size:.7rem}
+.table-visits .tv-profit{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
+.table-visits .tv-profit span{font-size:.8rem;color:var(--muted)}
+.table-visits .tv-line{font-size:.82rem;color:var(--muted)}
+.table-visits .tv-detail{margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+.table-visits .tv-detail h3{display:flex;justify-content:space-between;align-items:center;margin:0 0 8px}
+.table-visits tr.tv-sum td{border-top:2px solid var(--text);background:var(--surface-2)}
+.table-visits .neg{color:var(--danger)}
+/* Live panel: the kitchen's and the bar's open tickets, one above the other in the middle column. */
+.lp-stations{display:grid;gap:14px;min-width:0}
+.lp-stations>.panel{margin:0;min-width:0}

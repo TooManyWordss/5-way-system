@@ -16,7 +16,7 @@ export const ACCOUNT_ROLES = ['owner', 'manager', 'viewer', 'inventory'];
 export const ACCOUNT_LABEL = { owner: 'Owner', manager: 'Manager', viewer: 'Viewer', inventory: 'Inventory office' };
 // The admin panel's pages a manager can be given, and the parts of the server each one uses.
 export const PAGES = {
-  live: { label: 'Live panel', paths: ['/api/admin/screens', '/api/admin/tables', '/api/tables', '/api/floor'] },
+  live: { label: 'Live panel', paths: ['/api/admin/screens', '/api/admin/tables', '/api/tables', '/api/floor', '/api/kitchen/tickets'] }, // tickets: read only (GET is the only route there)
   overview: { label: 'Overview', paths: ['/api/admin/insights', '/api/admin/day', '/api/admin/history', '/api/admin/stores', '/api/admin/period'] },
   sales: { label: 'Sales & orders', paths: ['/api/admin/day', '/api/admin/sales-report', '/api/admin/shift-reports', '/api/orders', '/api/bills', '/api/pos'] },
   activity: { label: 'Activity history', paths: ['/api/admin/activity'] },

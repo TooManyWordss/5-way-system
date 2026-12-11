@@ -39,3 +39,23 @@ test('Sales & orders → Tables: each party with its time in and out, its order,
     assert.equal(two.guests, 2);
   } finally { await server.close(); }
 });
+
+test('the admin sees the bar’s open drinks apart from the kitchen’s food', async () => {
+  const server = await launch();
+  try {
+    const { request, login } = server, owner = await login('admin'), pos = await login('pos');
+    const { prepStation } = await import('../dining-domain.js');
+    const menu = (await request('/api/menu', pos)).data.items.filter((i) => i.available && !i.addon_for);
+    const drink = menu.find((i) => prepStation(i) === 'barista'), food = menu.find((i) => prepStation(i) === 'kitchen');
+    assert.equal((await request('/api/orders', pos, { clientId: crypto.randomUUID(), cashTenderedCents: 1_000_000, items: [{ menuItemId: drink.id, qty: 2 }, { menuItemId: food.id, qty: 1 }] })).status, 201);
+    const at = async (station, who = owner) => (await request(`/api/kitchen/tickets?station=${station}`, who));
+    const bar = (await at('barista')).data, kitchen = (await at('kitchen')).data;
+    assert.equal(bar.length, 1); assert.equal(kitchen.length, 1);
+    assert.ok(bar[0].items.some((i) => i.name === drink.name && i.station === 'barista'));
+    // A manager given the Live panel can look, but not take over a station.
+    await request('/api/admin/accounts', owner, { name: 'Mia', role: 'manager', pages: ['live'], password: 'mia-manager-1' });
+    const mia = (await request('/api/login', '', { role: 'admin', secret: 'mia-manager-1' })).cookie;
+    assert.equal((await at('barista', mia)).status, 200);
+    assert.equal((await request('/api/kitchen/takeover', mia, {})).status, 403);
+  } finally { await server.close(); }
+});

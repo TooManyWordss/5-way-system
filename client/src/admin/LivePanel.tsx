@@ -16,10 +16,11 @@ export function LivePanel({ tables, lowStock, liveTick, screens }: {
   tables: DiningTable[]; lowStock: { id: number; name: string; quantity: number; unit: string }[];
   liveTick: number; screens: Record<string, number> | null;
 }) {
-  const [report, setReport] = useState<DayReport | null>(null), [tickets, setTickets] = useState<Order[]>([]), [counts, setCounts] = useState<Record<string, number> | null>(screens), [now, setNow] = useState(Date.now());
+  const [report, setReport] = useState<DayReport | null>(null), [tickets, setTickets] = useState<Order[]>([]), [barTickets, setBarTickets] = useState<Order[]>([]), [counts, setCounts] = useState<Record<string, number> | null>(screens), [now, setNow] = useState(Date.now());
   const load = useCallback(() => {
     void api<DayReport>('/api/admin/day').then(setReport).catch(() => {});
-    void api<Order[]>('/api/kitchen/tickets').then(setTickets).catch(() => {});
+    void api<Order[]>('/api/kitchen/tickets?station=kitchen').then(setTickets).catch(() => {});
+    void api<Order[]>('/api/kitchen/tickets?station=barista').then(setBarTickets).catch(() => {});
     void api<Record<string, number>>('/api/admin/screens').then(setCounts).catch(() => {});
   }, []);
   useEffect(() => { load(); }, [load, liveTick]);
@@ -29,7 +30,7 @@ export function LivePanel({ tables, lowStock, liveTick, screens }: {
   const paid = (report?.orders ?? []).filter(o => o.status !== 'voided');
   const till = (station: string) => { const list = paid.filter(o => (o.station === 'barista') === (station === 'barista')); return { total: list.reduce((n, o) => n + o.total_cents, 0), count: list.length }; };
   const latest = [...(report?.orders ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 6);
-  const open = tickets.filter(o => ['new', 'preparing'].includes(o.kitchen_status ?? '')), taken = tables.filter(t => t.party).length;
+  const taken = tables.filter(t => t.party).length;
 
   return <div className="live-panel">
     <section className="lp-screens" aria-label="Screens">
@@ -46,13 +47,10 @@ export function LivePanel({ tables, lowStock, liveTick, screens }: {
         <ul className="lp-list">{latest.map(o => <li key={o.id} className={o.status === 'voided' ? 'voided' : ''}><span className="lp-time">{time(o.created_at)}</span><span>#{o.receipt_label ?? o.receipt_no}{o.table_name ? ` · ${o.table_name}` : ''}{o.station === 'barista' ? ' · Barista' : ''}{o.status === 'voided' ? ' · Voided' : ''}</span><b>{money(o.total_cents)}</b></li>)}
           {!latest.length && <li className="lp-empty">No sales yet today</li>}</ul>
       </section>
-      <section className="panel lp-kitchen"><h2>Kitchen <span className="pill">{open.length} open</span></h2>
-        <div className="lp-tickets">{open.map(o => { const age = minutesAgo(o.created_at, now), items = o.items.filter(i => i.sends_to_kitchen !== 0), ready = items.filter(i => i.kitchen_ready_at).length;
-          return <article key={o.id} className={`lp-ticket ${age >= 10 ? 'late' : ''}`}><header><b>#{o.receipt_label ?? o.receipt_no}</b><span>{o.table_name ?? 'Takeout'}</span><span className="lp-age">{waited(age)}</span></header>
-            <ul>{items.map((i, n) => { const st = itemState(i); return <li key={i.id ?? n} className={st}><span className="lp-state" aria-label={st}>{st === 'ready' ? '✓' : st === 'cooking' ? '🔥' : '○'}</span>{i.qty}× {i.name}</li>; })}</ul>
-            <footer>{ready} of {items.length} ready</footer></article>; })}
-          {!open.length && <p className="lp-empty">No open tickets</p>}</div>
-      </section>
+      <div className="lp-stations">
+        <StationTickets title="Kitchen" station="kitchen" tickets={tickets} now={now} />
+        <StationTickets title="Barista" station="barista" tickets={barTickets} now={now} />
+      </div>
       <section className="panel lp-tables"><h2>Tables <span className="pill">{taken} of {tables.length} taken</span></h2>
         {tables.length > 0 && <FloorMap tables={tables} onPick={() => {}} />}
         <h3>Stock to buy</h3>
@@ -60,4 +58,19 @@ export function LivePanel({ tables, lowStock, liveTick, screens }: {
       </section>
     </div>
   </div>;
+}
+
+
+// One station's open tickets (the kitchen's food, or the bar's drinks), item by item, oldest first. Each ticket lists
+// only what that station makes, the same as its own screen.
+function StationTickets({ title, station, tickets, now }: { title: string; station: 'kitchen' | 'barista'; tickets: Order[]; now: number }) {
+  const mine = (i: Line) => i.sends_to_kitchen !== 0 && (i.station ?? 'kitchen') === station && i.qty > 0;
+  const open = tickets.filter(o => ['new', 'preparing'].includes(o.kitchen_status ?? '') && o.items.some(i => mine(i) && !i.kitchen_ready_at));
+  return <section className={`panel lp-kitchen lp-${station}`}><h2>{title} <span className="pill">{open.length} open</span></h2>
+    <div className="lp-tickets">{open.map(o => { const age = minutesAgo(o.created_at, now), items = o.items.filter(mine), ready = items.filter(i => i.kitchen_ready_at).length;
+      return <article key={o.id} className={`lp-ticket ${age >= 10 ? 'late' : ''}`}><header><b>#{o.receipt_label ?? o.receipt_no}</b><span>{o.table_name ?? 'Takeout'}</span><span className="lp-age">{waited(age)}</span></header>
+        <ul>{items.map((i, n) => { const st = itemState(i); return <li key={i.id ?? n} className={st}><span className="lp-state" aria-label={st}>{st === 'ready' ? '✓' : st === 'cooking' ? '🔥' : '○'}</span>{i.qty}× {i.name}</li>; })}</ul>
+        <footer>{ready} of {items.length} ready</footer></article>; })}
+      {!open.length && <p className="lp-empty">No open tickets</p>}</div>
+  </section>;
 }
