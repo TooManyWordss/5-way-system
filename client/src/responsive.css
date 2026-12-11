@@ -124,3 +124,19 @@ label.check input[type=checkbox],label.check input[type=radio]{width:auto;min-wi
   .ts-print .ts-date{border:1px solid #000;padding:4px 8px;align-self:start}
   .ts-print .ts-page{break-before:page}
 }
+/* Sales & orders → Orders: Morning and Afternoon shift sections, one row per customer. */
+.orders-list .ol-shift+.ol-shift{margin-top:16px}
+.orders-list .ol-shift h3{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:4px 0 6px;font-size:1rem}
+.orders-list .ol-hours{font-weight:600;color:var(--muted);font-size:.85rem}
+.orders-list .ol-cust{color:var(--muted);font-weight:600}
+.orders-list .ol-visit{margin:4px 8px 8px;font-weight:600;white-space:normal}
+.orders-list .ol-order{padding:6px 8px;border-left:3px solid var(--border);margin:6px 0 10px;white-space:normal}
+.orders-list .ol-order.voided{opacity:.6;text-decoration:line-through}
+.orders-list .ol-order-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:2px}
+.orders-list .ol-total{display:flex;justify-content:space-between;margin:4px 8px;padding-top:6px;border-top:2px solid var(--text)}
+.admin-columns>.orders-list{grid-column:1/-1}
+.orders-list td .pill{margin-left:6px}
+.orders-list tr.detail>td{padding:0}
+.orders-list tr.detail>td>*{position:sticky;left:0;box-sizing:border-box;width:min(100%,calc(100vw - 72px));white-space:normal}
+.orders-list tr.detail>td>.ol-order{width:min(calc(100% - 16px),calc(100vw - 88px));margin-left:8px}
+.orders-list tr.detail>td>.ol-visit,.orders-list tr.detail>td>.ol-total{margin-left:0;margin-right:0;padding-left:8px;padding-right:8px}
