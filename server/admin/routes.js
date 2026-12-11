@@ -7,6 +7,7 @@ import { DATA_DIR, db } from '../core/db.js';
 import { matchesSecret } from '../auth/secrets.js';
 import { getSetting, setSetting } from '../core/settings.js';
 import { dayReport, logActivity } from '../sales/orders.js';
+import { tableVisits } from '../sales/table-visits.js';
 import { app, screenCounts, storeBroadcast } from '../core/http.js';
 import { menuItemProblem } from '../menu/routes.js';
 import { tableHeat } from '../tables/metrics.js';
@@ -30,7 +31,8 @@ app.get('/api/admin/day', (req, res) => {
   const date = req.query.date ?? localDate();
   if (!isDate(date)) return res.status(400).json({ error: 'date must be YYYY-MM-DD' });
   const logs = db.prepare('SELECT * FROM activity_log WHERE business_date = ? ORDER BY id DESC').all(date);
-  res.json({ ...dayReport(date), logs });
+  const report = dayReport(date);
+  res.json({ ...report, tableVisits: tableVisits(report.orders), logs });
 });
 
 // The owner's sales report for a range of days (Asia/Manila), for the Excel download and the printed report:

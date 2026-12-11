@@ -71,3 +71,16 @@ label.check input[type=checkbox],label.check input[type=radio]{width:auto;min-wi
 
 /* Long dish names wrap inside their buttons. */
 .menu-item,.till-menu-item{min-width:0;overflow-wrap:anywhere}
+/* Takeout tabs: a full-width strip of fixed height above the map that scrolls sideways, always shown. Before, the strip
+   appeared only once a takeout had an order and took the map's grid cell, squeezing the map into the side column on
+   every tablet. */
+.tables-board .takeout-tabs{grid-column:1/-1;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;height:50px;box-sizing:border-box;margin-bottom:0;white-space:nowrap}
+.tables-board .takeout-tabs>*{flex:none}
+.tables-board .takeout-tabs .hint{margin:0}
+@media(orientation:landscape) and (min-width:900px){.tables-board:not(.compact) .floor-map svg{max-height:calc(100dvh - 252px)}.sheet:has(.tables-board) .floor-map svg{max-height:calc(100dvh - 232px)}}
+/* Sales & orders → Tables: a loss shows in red; the breakdown line wraps on phones. */
+.table-visits td.neg{color:var(--danger)}
+.table-visits .detail-items li{flex-wrap:wrap;gap:4px 12px}
+/* The opened order stays in view and wraps on phones, while the table itself scrolls sideways. */
+.table-visits tr.detail td{padding:0}
+.table-visits .detail-items{white-space:normal;position:sticky;left:0;box-sizing:border-box;width:min(100%,calc(100vw - 72px));padding:10px 12px;margin:0}
