@@ -59,3 +59,35 @@ test('the admin sees the bar’s open drinks apart from the kitchen’s food', a
     assert.equal((await request('/api/kitchen/takeover', mia, {})).status, 403);
   } finally { await server.close(); }
 });
+
+test('Table sheet: waiter, food in and out per order (an additional order gets its own line), counter sales apart', async () => {
+  const server = await launch();
+  try {
+    const { request, login } = server, owner = await login('admin'), pos = await login('pos'), kitchen = await login('kitchen');
+    assert.equal((await request('/api/admin/staff', owner, { name: 'Lea', role: 'barista', code: '4821' })).status, 201);
+    const lea = (await request('/api/login', '', { role: 'barista', secret: '4821' })).cookie;
+    const { prepStation } = await import('../dining-domain.js');
+    const menu = (await request('/api/menu', pos)).data.items.filter((i) => i.available && !i.addon_for);
+    const food = menu.find((i) => prepStation(i) === 'kitchen');
+    const [t1] = (await request('/api/tables', pos)).data.filter((t) => t.kind !== 'takeout');
+    const send = (who, items) => request('/api/orders', who, { clientId: crypto.randomUUID(), payLater: true, staffCode: '4821', table: { tableId: t1.id, guests: 4 }, items });
+    const sent = await send(lea, [{ menuItemId: food.id, qty: 1 }]); assert.equal(sent.status, 201, JSON.stringify(sent.data)); const first = sent.data;
+    assert.equal((await request(`/api/orders/${first.id}/kitchen`, kitchen, { status: 'ready' }, 'PATCH')).status, 200, 'the kitchen serves it');
+    await send(lea, [{ menuItemId: food.id, qty: 2 }]); // an additional order, still being made
+    await request('/api/orders', pos, { clientId: crypto.randomUUID(), cashTenderedCents: 1_000_000, items: [{ menuItemId: food.id, qty: 1 }] });
+
+    const day = (await request('/api/admin/day', owner)).data;
+    const v = day.tableVisits.find((x) => x.table_id === t1.id);
+    assert.deepEqual(v.waiters, ['Lea']);
+    assert.equal(v.orders.length, 2, 'one line per order');
+    assert.ok(v.orders[0].food_out && !v.orders[0].serving, 'the first order was served');
+    assert.ok(v.orders[0].food_out >= v.orders[0].food_in);
+    assert.equal(v.orders[1].serving, true, 'the additional order is still being made');
+    assert.equal(day.counterSales.length, 1, 'the counter sale is on its own tab');
+    assert.equal(day.counterSales[0].items[0].name, food.name);
+    // A manager can be given the sheet on its own.
+    await request('/api/admin/accounts', owner, { name: 'Mia', role: 'manager', pages: ['sheet'], password: 'mia-manager-1' });
+    const mia = (await request('/api/login', '', { role: 'admin', secret: 'mia-manager-1' })).cookie;
+    assert.equal((await request('/api/admin/day', mia)).status, 200);
+  } finally { await server.close(); }
+});

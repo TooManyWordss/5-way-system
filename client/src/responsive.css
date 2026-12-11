@@ -103,3 +103,24 @@ label.check input[type=checkbox],label.check input[type=radio]{width:auto;min-wi
 /* Live panel: the kitchen's and the bar's open tickets, one above the other in the middle column. */
 .lp-stations{display:grid;gap:14px;min-width:0}
 .lp-stations>.panel{margin:0;min-width:0}
+/* Admin → Table sheet: the paper table log on screen, and printed like the form. */
+.table-sheet .day-nav h2{margin:0;font-size:1.1rem}
+.table-sheet .ts-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:10px 0}
+.table-sheet .ts-head .hint{margin:0}
+.table-sheet .ts-actions{display:flex;gap:8px;flex-wrap:wrap}
+.ts-table{min-width:900px}
+.ts-table td{vertical-align:top}
+.ts-table .ts-food{min-width:180px;max-width:240px;white-space:normal}
+.ts-table{font-size:.92rem}
+.ts-table .ts-more{color:var(--muted);font-size:.9em}
+.ts-table .ts-open{color:var(--danger);font-weight:700}
+.ts-table tfoot td{border-top:2px solid var(--text);background:var(--surface-2)}
+@media print{
+  .ts-print table{font-size:8.5pt}
+  .ts-print th,.ts-print td{border:1px solid #555!important;padding:3px 4px}
+  .ts-print .ts-grand{text-align:right;font-weight:700;border:0!important}
+  .ts-print .ts-sign{display:grid;grid-template-columns:1fr 1fr 1fr;gap:24px;margin-top:28px;font-size:9pt;break-inside:avoid}
+  .ts-print .ts-sign span{display:block;border-top:1px solid #000;margin-bottom:4px;width:85%}
+  .ts-print .ts-date{border:1px solid #000;padding:4px 8px;align-self:start}
+  .ts-print .ts-page{break-before:page}
+}

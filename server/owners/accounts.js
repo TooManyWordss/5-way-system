@@ -19,6 +19,7 @@ export const PAGES = {
   live: { label: 'Live panel', paths: ['/api/admin/screens', '/api/admin/tables', '/api/tables', '/api/floor', '/api/kitchen/tickets'] }, // tickets: read only (GET is the only route there)
   overview: { label: 'Overview', paths: ['/api/admin/insights', '/api/admin/day', '/api/admin/history', '/api/admin/stores', '/api/admin/period'] },
   sales: { label: 'Sales & orders', paths: ['/api/admin/day', '/api/admin/sales-report', '/api/admin/shift-reports', '/api/orders', '/api/bills', '/api/pos'] },
+  sheet: { label: 'Table sheet', paths: ['/api/admin/day'] },
   activity: { label: 'Activity history', paths: ['/api/admin/activity'] },
   performance: { label: 'Trends & events', paths: ['/api/admin/period', '/api/admin/events', '/api/admin/table-heat', '/api/admin/history'] },
   approvals: { label: 'Approvals', paths: ['/api/admin/menu-requests'] },
