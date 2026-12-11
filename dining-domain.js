@@ -7,7 +7,9 @@ const fail = (message, status = 400) => { throw new DiningError(message, status)
 // Where an item is made: drinks (coffee, tea, frappes, chocolate, smoothies, juices, wine, beer, spirits and
 // cocktails) and cakes, desserts and pastries at the barista's counter; other food in the kitchen, unless it
 // needs no preparing (sends_to_kitchen 0). Older order lines without a station were all the kitchen's.
-const BARISTA = /frappe|coffee|tea|smoothie|chocolate|juice|drink|soda|shake|latte|milk|wine|whisk|beer|cocktail|spirit|liquor|vodka|rum|gin|tequila|shot|dessert|cake|pastr/i;
+// Whole words only, so food named with a drink inside it stays in the kitchen: Steaks (tea), Milkfish (milk),
+// Drumsticks (rum), Ginisa (gin), Pancakes (cake). Desserts, cakes and pastries go to the barista.
+const BARISTA = /\b(frappes?|frappuccinos?|coffees?|teas?|smoothies?|chocolates?|juices?|drinks?|sodas?|(milk)?shakes?|lattes?|milk|wines?|whiske?y|whiskies|beers?|cocktails?|spirits?|liquors?|vodkas?|rums?|gins?|tequilas?|shots?|desserts?|(cheese|cup|short)?(?<!fish )cakes?|pastry|pastries)\b/i;
 export const prepStation = (item) => BARISTA.test(item?.category ?? '') ? 'barista' : Number(item?.sends_to_kitchen) ? 'kitchen' : null;
 export const lineStation = (line) => line?.station ?? 'kitchen';
 export const emptyDining = () => ({ tables: {}, visits: {}, counterOrders: {} });

@@ -196,3 +196,46 @@ test('an ORDER CANCELLED slip names each item taken off', () => {
   const out = text(encodeKitchenSlip({ label: '1007', prep: 'kitchen', banner: 'ORDER CANCELLED', table_name: 'C-1', created_at: '2026-11-29T04:00:00Z', items: [{ qty: 2, name: 'Spicy Chicken Kebab' }] }, { columns: 32, cut: false, drawer: false }));
   for (const part of ['KITCHEN ORDER', 'C-1', '*** ORDER CANCELLED ***', 'REMOVED: 2 x Spicy Chicken', 'Kebab']) assert.ok(out.includes(part), part);
 });
+
+test('two Bluetooth printers of the same model never end up as both the kitchen and the barista printer', async () => {
+  if (!globalThis.localStorage?.setItem) { const store = new Map(); Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) } }); }
+  for (const slot of ['kitchen', 'barista']) for (const key of ['5way.blePrinter', '5way.blePrinterId', '5way.bleChannelThatWorked', '5way.bleSizeThatWorked']) localStorage.removeItem(`${key}.${slot}`);
+  const PRINT = '0000ae01-0000-1000-8000-00805f9b34fb';
+  // Same name, different ids, like two of the same printer bought together.
+  const printer = (id) => {
+    const got = [], channel = { uuid: PRINT, properties: { write: true, writeWithoutResponse: true }, writeValueWithResponse: async (c) => { got.push(...c); }, writeValueWithoutResponse: async (c) => { got.push(...c); } };
+    const server = { async getPrimaryService(uuid) { if (uuid !== '0000ae30-0000-1000-8000-00805f9b34fb') throw new Error('no'); return { getCharacteristics: async () => [channel], getCharacteristic: async () => channel }; } };
+    return { id, name: 'BlueTooth Printer', got, addEventListener() {}, gatt: { connected: false, async connect() { this.connected = true; return server; }, disconnect() { this.connected = false; } } };
+  };
+  const a = printer('A'), b = printer('B');
+  let picks = [];
+  Object.defineProperty(globalThis.navigator, 'bluetooth', { value: { requestDevice: async () => picks.shift(), getDevices: async () => [a, b] }, configurable: true });
+  const slip = Uint8Array.from([1, 2, 3]), clear = () => { a.got.length = 0; b.got.length = 0; };
+
+  const p = await import('../client/src/printing/escpos.ts?twins');
+  picks = [a, a];
+  await p.connectPrinter('ble', 'kitchen');
+  // The same printer picked again for the barista: it moves there, and the kitchen is left to link again.
+  await p.connectPrinter('ble', 'barista');
+  assert.equal(p.connectedPrinter('ble', 'kitchen'), null);
+  assert.equal(p.connectedPrinter('ble', 'barista'), 'BlueTooth Printer');
+  // The kitchen finds the other printer of that name by itself, never the barista's.
+  await p.sendToPrinter('ble', slip, 'kitchen');
+  await p.sendToPrinter('ble', Uint8Array.from([9]), 'barista');
+  assert.deepEqual(b.got, [1, 2, 3]); assert.deepEqual(a.got, [9]);
+
+  // After a reload each finds its own printer again.
+  clear(); a.gatt.connected = b.gatt.connected = false;
+  const reloaded = await import('../client/src/printing/escpos.ts?twins2');
+  await reloaded.sendToPrinter('ble', slip, 'kitchen');
+  await reloaded.sendToPrinter('ble', Uint8Array.from([9]), 'barista');
+  assert.deepEqual(b.got, [1, 2, 3]); assert.deepEqual(a.got, [9]);
+
+  // A tablet where both were already linked to one printer: the second to link takes the other one.
+  clear(); localStorage.setItem('5way.blePrinterId.kitchen', 'A');
+  const mixed = await import('../client/src/printing/escpos.ts?twins3');
+  await mixed.sendToPrinter('ble', Uint8Array.from([9]), 'barista');
+  await mixed.sendToPrinter('ble', slip, 'kitchen');
+  assert.deepEqual(a.got, [9]); assert.deepEqual(b.got, [1, 2, 3]);
+  delete globalThis.navigator.bluetooth;
+});

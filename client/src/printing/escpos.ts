@@ -249,13 +249,24 @@ export type PrinterSlot = 'receipt' | 'kitchen' | 'barista';
 const slotKey = (key: string, slot: PrinterSlot) => slot === 'receipt' ? key : `${key}.${slot}`;
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 const save = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* not remembered */ } };
+// One printer can't be two of these. Two printers of the same model show the same name in Chrome's list, so
+// picking the same one for the kitchen and the barista would send both stations' slips to it.
+const SLOT_NAME: Record<PrinterSlot, string> = { receipt: 'cashier printer', kitchen: 'kitchen printer', barista: 'barista printer' };
+export class PrinterTaken extends Error { name = 'PrinterTaken'; }
+const taken = (holder: PrinterSlot, slot: PrinterSlot) => new PrinterTaken(`That printer is already the ${SLOT_NAME[holder]}. Choose the other one for the ${SLOT_NAME[slot]}. (Tip: print a test slip to see which is which.)`);
 
 // --- USB (WebUSB) ---
 const usbApi = () => (navigator as any).usb;
 const USB_KEY = '5way.usbPrinter';
 const usbId = (d: any) => `${d.vendorId}:${d.productId}:${d.serialNumber ?? ''}`;
 const usbDevices: Partial<Record<PrinterSlot, { device: any; endpoint: number }>> = {};
-async function openUsb(device: any, slot: PrinterSlot) {
+const sameUsb = (a: any, b: any) => !!a && !!b && (a === b || (!!a.serialNumber && usbId(a) === usbId(b)));
+const usbHolder = (device: any, slot: PrinterSlot) => (Object.keys(usbDevices) as PrinterSlot[]).find((s) => s !== slot && sameUsb(usbDevices[s]?.device, device));
+// take: the printer was picked by hand, so it moves here and the slot that had it is left to be connected again.
+async function openUsb(device: any, slot: PrinterSlot, take = false) {
+  const holder = usbHolder(device, slot);
+  if (holder && !take) throw taken(holder, slot);
+  if (holder) { delete usbDevices[holder]; save(slotKey(USB_KEY, holder), ''); }
   if (!device.opened) await device.open();
   if (!device.configuration) await device.selectConfiguration(1);
   // Prefer the printer-class interface (7); otherwise any interface with a bulk OUT endpoint.
@@ -272,7 +283,8 @@ async function openUsb(device: any, slot: PrinterSlot) {
 // before printers were told apart takes the first one.
 async function knownUsb(slot: PrinterSlot) {
   const devices: any[] = (await usbApi()?.getDevices?.().catch(() => [])) ?? [], id = read(slotKey(USB_KEY, slot));
-  return devices.find((d) => usbId(d) === id) ?? (slot === 'receipt' && !id ? devices[0] : null);
+  const free = devices.filter((d) => !usbHolder(d, slot));
+  return free.find((d) => usbId(d) === id) ?? (slot === 'receipt' && !id ? free[0] : null);
 }
 async function sendUsb(bytes: Uint8Array, slot: PrinterSlot) {
   if (!usbDevices[slot]) {
@@ -333,7 +345,16 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // last time is found again without a tap, by the id (or name) remembered on this tablet.
 const BLE_NAME_KEY = '5way.blePrinter', BLE_ID_KEY = '5way.blePrinterId';
 const linkDrops = new EventTarget(), watchedBle = new WeakSet<object>();
-async function attachBle(device: any, slot: PrinterSlot) {
+const sameBle = (a: any, b: any) => !!a && !!b && (a === b || (!!a.id && a.id === b.id));
+const bleHolder = (device: any, slot: PrinterSlot) => (Object.keys(bleTargets) as PrinterSlot[]).find((s) => s !== slot && sameBle(bleTargets[s]?.device, device));
+// take: as for USB, a printer picked by hand moves to this slot; found by itself, one already in use is refused.
+async function attachBle(device: any, slot: PrinterSlot, take = false) {
+  const holder = bleHolder(device, slot);
+  if (holder && !take) throw taken(holder, slot);
+  if (holder) {
+    delete bleTargets[holder]; save(slotKey(BLE_ID_KEY, holder), ''); askedThisLoad.delete(holder);
+    linkDrops.dispatchEvent(new Event('drop'));
+  }
   const server: any = await connectGatt(device);
   if (!watchedBle.has(device)) {
     watchedBle.add(device);
@@ -363,7 +384,8 @@ async function bleFromEarlier(slot: PrinterSlot) {
   if (!bluetooth?.getDevices || !name) return false;
   const devices: any[] = await bluetooth.getDevices().catch(() => []);
   // Two printers of the same model share a name, so the one remembered by id comes first.
-  for (const device of [...devices.filter((d) => id && d.id === id), ...devices.filter((d) => !(id && d.id === id) && d.name === name)]) {
+  const free = devices.filter((d) => !bleHolder(d, slot));
+  for (const device of [...free.filter((d) => id && d.id === id), ...free.filter((d) => !(id && d.id === id) && d.name === name)]) {
     try { await attachBle(device, slot); return true; } catch { /* try the next one */ }
   }
   return false;
@@ -418,13 +440,13 @@ function report(t: BleTarget, size: number, write: string, bytes: number, pieces
 export async function connectPrinter(method: PrintMethod, slot: PrinterSlot = 'receipt'): Promise<string> {
   if (method === 'usb') {
     if (!usbApi()) throw new Error('This browser cannot use USB printers. Use Chrome on Android over HTTPS, or the RawBT app.');
-    const device = await openUsb(await usbApi().requestDevice({ filters: [] }), slot);
+    const device = await openUsb(await usbApi().requestDevice({ filters: [] }), slot, true);
     return device.productName || 'USB printer';
   }
   if (method === 'ble') {
     const bluetooth = (navigator as any).bluetooth;
     if (!bluetooth) throw new Error('This browser cannot use Bluetooth printers. Use Chrome over HTTPS, or the RawBT app.');
-    return attachBle(await bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES }), slot);
+    return attachBle(await bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES }), slot, true);
   }
   return method === 'rawbt' ? 'RawBT app' : 'Print screen';
 }
@@ -467,7 +489,7 @@ async function relinkWithTap(slot: PrinterSlot) {
 // off or comes back, and every few seconds until a missing printer answers. Printers don't need the internet.
 const LINK_RETRY = 15_000;
 export type PrinterLink = [PrintMethod, PrinterSlot];
-export function keepPrintersLinked(wanted: () => PrinterLink[], changed: (slot: PrinterSlot, name: string | null) => void) {
+export function keepPrintersLinked(wanted: () => PrinterLink[], changed: (slot: PrinterSlot, name: string | null) => void, problem?: (message: string) => void) {
   let stopped = false, soon = 0;
   const check = () => {
     for (const [method, slot] of wanted()) {
@@ -489,7 +511,10 @@ export function keepPrintersLinked(wanted: () => PrinterLink[], changed: (slot: 
     const slot = wanted().find(([method, slot]) => method === 'ble' && !askedThisLoad.has(slot) && bleNeedsTap(slot))?.[1];
     if (!slot) return;
     askedThisLoad.add(slot);
-    void relinkWithTap(slot).then((name) => { if (!stopped) changed(slot, name); }).catch(() => {});
+    void relinkWithTap(slot).then((name) => { if (!stopped) changed(slot, name); }).catch((e) => {
+      // The printer picked is another slot's: ask again on the next tap, and say why.
+      if (e instanceof PrinterTaken) { askedThisLoad.delete(slot); if (!stopped) problem?.(e.message); }
+    });
   };
   document.addEventListener('pointerup', tapped, true);
   const timer = window.setInterval(check, LINK_RETRY);

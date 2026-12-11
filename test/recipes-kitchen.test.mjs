@@ -303,3 +303,13 @@ test('sales take recipe stock out, edits and voids adjust it, and the kitchen ma
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('food whose name holds a drink word goes to the kitchen; desserts, cakes and pastries to the barista', async () => {
+  const { prepStation } = await import('../dining-domain.js');
+  const at = (category, sends = 1) => prepStation({ category, sends_to_kitchen: sends });
+  for (const food of ['Steaks', 'Milkfish', 'Pancakes', 'Ginisa / Sinigang', 'Drumsticks', 'Fish Cakes', 'Teriyaki', 'Beef / Chicken', 'Pica-Pica / Soups'])
+    assert.equal(at(food), 'kitchen', food);
+  for (const bar of ['Hot Coffee', 'Tea Drinks', 'Iced Tea', 'Milk Tea', 'Milkshakes', 'Frappe', 'Smoothies', 'Chocolate', 'Soft Drinks', 'Red Wine', 'Whiskey', 'Beer', 'Cocktails', 'Desserts / Cakes / Pastries', 'Cheesecakes', 'Pastries'])
+    assert.equal(at(bar), 'barista', bar);
+  assert.equal(at('Merchandise', 0), null);
+});
