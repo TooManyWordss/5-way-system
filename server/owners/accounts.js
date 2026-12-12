@@ -28,18 +28,27 @@ export const PAGES = {
   staff: { label: 'Staff & access', paths: ['/api/admin/staff', '/api/admin/security', '/api/admin/pin-log', '/api/admin/pins', '/api/admin/sign-in-settings', '/api/admin/passkeys', '/api/admin/tablet-link', '/api/admin/tablet-package'] },
   messages: { label: 'Messages', paths: ['/api/admin/messages'] },
 };
+// Extra rights the Developer ticks for one account, whatever its role (except the inventory office).
+export const POWERS = {
+  house: 'Approves “On the house” orders',
+  admins: 'Sees the admins and can add new ones',
+};
+export const powersOf = (s) => { if (!s?.admin_role || s.admin_role === 'inventory') return []; try { const l = JSON.parse(s.admin_powers ?? '[]'); return Array.isArray(l) ? l.filter((p) => p in POWERS) : []; } catch { return []; } };
 const INVENTORY_OFFICE = ['/api/inventory', '/api/admin/inventory', '/api/admin/recipes', '/api/admin/prep', '/api/menu'];
-const ALWAYS = ['/api/me', '/api/logout', '/api/login', '/api/admin/menu-changes', '/api/admin/price-rise']; // menu alerts go to everyone (price-rise.js limits undo to owners)
+const ALWAYS = ['/api/me', '/api/logout', '/api/login', '/api/admin/menu-changes', '/api/admin/price-rise', '/api/admin/chat']; // menu alerts go to everyone (price-rise.js limits undo to owners)
 // Only the Developer: the admin accounts, the admin password, and the Developer's Face ID / fingerprint.
-const DEVELOPER_ONLY = ['/api/admin/accounts', '/api/admin/password'];
+const DEVELOPER_ONLY = ['/api/admin/accounts', '/api/admin/password', '/api/admin/house'];
 const under = (path, prefixes) => prefixes.some((p) => path === p || path.startsWith(`${p}/`));
 export const pagesOf = (s) => { try { const l = JSON.parse(s?.admin_pages ?? '[]'); return Array.isArray(l) ? l.filter((p) => p in PAGES) : []; } catch { return []; } };
 
 // May this admin account make this request? `developerKey` marks a change to the Developer's own passkeys.
 export function accountAllows(account, method, path, developerKey = false) {
   if (under(path, ALWAYS)) return true;
+  const read = method === 'GET' || method === 'HEAD', powers = powersOf(account);
+  // See the accounts and add one; changing or removing an account stays with the Developer.
+  if (powers.includes('admins') && path === '/api/admin/accounts' && (read || method === 'POST')) return true;
+  if (powers.includes('house') && under(path, ['/api/admin/house'])) return true;
   if (under(path, DEVELOPER_ONLY) || developerKey) return false;
-  const read = method === 'GET' || method === 'HEAD';
   switch (account.admin_role) {
     case 'owner': return true;
     case 'viewer': return read; // (the staff list hides their codes)
@@ -57,6 +66,11 @@ export function initAccountSchema() {
   if (!cols.includes('admin_pages')) db.exec("ALTER TABLE staff ADD COLUMN admin_pages TEXT NOT NULL DEFAULT '[]'");
   // Owners added before admin roles existed are Owner accounts.
   db.exec("UPDATE staff SET admin_role = 'owner' WHERE owner = 1 AND admin_role IS NULL");
+  if (!cols.includes('admin_powers')) {
+    db.exec("ALTER TABLE staff ADD COLUMN admin_powers TEXT NOT NULL DEFAULT '[]'");
+    // Once, when this arrives: the two admins the café chose. From then on the Developer ticks it per account.
+    db.prepare("UPDATE staff SET admin_powers = ? WHERE active = 1 AND admin_role IS NOT NULL AND rtrim(lower(trim(name)), '.') IN ('oshane', 'shivam d')").run(JSON.stringify(Object.keys(POWERS)));
+  }
 }
 const matches = (value, hash) => {
   const [scheme, salt, expected] = String(hash ?? '').split(':');

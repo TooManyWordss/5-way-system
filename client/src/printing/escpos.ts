@@ -214,6 +214,27 @@ export function encodeOrderCopy(r: ReceiptData, options: PrintOptions) {
   return p.done();
 }
 
+// An approved On the house order: the whole order on one slip at the cashier, under its own band, with nothing to pay.
+export function encodeHouseOrder(r: { label: string; store: string; table_name: string; guests?: number | null; created_at?: string; staff_name?: string | null; approved_by?: string[]; reprint?: boolean; items: ReceiptLine[] }, options: PrintOptions) {
+  const p = new Receipt(options.columns);
+  p.align('center').bold(true).line(r.store).reverse(true).size(true, true).line(' ON THE HOUSE ').line('    ORDER     ').size(false, false).reverse(false);
+  p.size(false, true).line(r.table_name).size(false, false).bold(false);
+  p.line([r.guests ? `${r.guests} guest${r.guests === 1 ? '' : 's'}` : '', r.label].filter(Boolean).join(' - ')).line(clock(r.created_at));
+  if (r.reprint) p.line('*** REPRINT ***');
+  if (r.staff_name) p.line(`Cashier: ${r.staff_name}`);
+  p.align('left').rule('=').bold(true).size(false, true);
+  r.items.forEach((i, n) => {
+    if (n) p.gap(18);
+    p.row(`${i.qty} x ${i.name ?? ''}`, '');
+    if (i.note) p.size(false, false).bold(false).row(`   - ${i.note}`, '').bold(true).size(false, true);
+  });
+  p.size(false, false).rule('=').size(false, true).row('TO PAY', peso(0)).size(false, false).bold(false).align('center');
+  if (r.approved_by?.length) p.row(`Approved by ${r.approved_by.join(' & ')}`, '');
+  p.line('NOT A SALE').line('THIS DOCUMENT IS NOT VALID').line('FOR CLAIM OF INPUT TAX').raw(LF, LF, LF, LF);
+  if (options.cut) p.raw(GS, 0x56, 0x42, 0x00);
+  return p.done();
+}
+
 // Between the customer's receipt and the kitchen slip on a printer without a cutter: room to tear and a
 // clear line to tear along.
 export function tearOff(options: PrintOptions) {

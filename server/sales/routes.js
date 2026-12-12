@@ -32,6 +32,41 @@ function sellAs(menuItem, grams) {
 // A steak piece from stock is its own line too, even beside another piece of the same weight.
 const lineKey = (menuItemId, grams, pieceId = null) => `${menuItemId}:${grams ?? ''}:${pieceId ?? ''}`;
 
+// The lines of an order as the till sent them, checked against the menu: { lines }, or { status, error }.
+export function readLines(items, rungUpAt) {
+  // Prices come from the database, never from the client.
+  const lines = [];
+  const picked = new Set();
+  for (const { menuItemId, qty, note: rawNote, grams: typedGrams, pieceId, forMenuItemId } of items) {
+    const menuItem = findSellable.get(Number(menuItemId));
+    if (!menuItem) return { status: 400, error: `Item ${menuItemId} is not on the menu` };
+    // A sale saved offline before the item ran out still goes through.
+    if (menuItem.unavailable_since && rungUpAt >= menuItem.unavailable_since) {
+      return { status: 400, error: `${menuItem.name} is marked unavailable` };
+    }
+    if (!Number.isInteger(qty) || qty < 1 || qty > 99) {
+      return { status: 400, error: `Invalid quantity for ${menuItem.name}` };
+    }
+    const note = cleanNote(rawNote);
+    if (note === null) return { status: 400, error: `The note on ${menuItem.name} is too long (${NOTE_MAX} characters at most)` };
+    // A steak stocked piece by piece is sold as one piece: its weight (and so its price) is the piece's.
+    let piece;
+    try { piece = byWeight(menuItem) ? pieceForSale(menuItem, pieceId) : null; } catch (e) { return { status: 409, error: e.message }; }
+    if (piece && (qty !== 1 || picked.has(piece.id))) return { status: 400, error: `Each ${menuItem.name} piece is sold once, one per line` };
+    if (piece) picked.add(piece.id);
+    const grams = piece ? piece.grams : typedGrams;
+    const sold = sellAs(menuItem, grams);
+    if (typeof sold === 'string') return { status: 400, error: sold };
+    // An add-on (Honey, Extra Gravy…) added to a drink or dish says which one, and goes to the station making it.
+    const parent = menuItem.addon_for && forMenuItemId != null ? findSellable.get(Number(forMenuItemId)) : null;
+    if (parent && note && `for ${parent.name}, ${note}`.length > NOTE_MAX) return { status: 400, error: `The note on ${menuItem.name} is too long (${NOTE_MAX} characters at most)` };
+    const station = parent ? prepStation(parent) ?? prepStation(menuItem) : prepStation(menuItem);
+    lines.push({ menuItem, qty, note: parent ? `for ${parent.name}${note ? `, ${note}` : ''}` : note, station, ...sold, piece_id: piece?.id ?? null });
+  }
+
+  return { lines };
+}
+
 // POS or barista bar -> server: ring up a cash sale.
 app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   const { clientId, items, createdAt, cashTenderedCents } = req.body ?? {};
@@ -54,36 +89,9 @@ app.post('/api/orders', requireRole(...SELLERS), (req, res) => {
   if (existing) return res.json(loadOrder(existing.id));
 
 
-  // Prices come from the database, never from the client.
-  const lines = [];
-  const rungUpAt = saleTime(createdAt);
-  const picked = new Set();
-  for (const { menuItemId, qty, note: rawNote, grams: typedGrams, pieceId, forMenuItemId } of items) {
-    const menuItem = findSellable.get(Number(menuItemId));
-    if (!menuItem) return res.status(400).json({ error: `Item ${menuItemId} is not on the menu` });
-    // A sale saved offline before the item ran out still goes through.
-    if (menuItem.unavailable_since && rungUpAt >= menuItem.unavailable_since) {
-      return res.status(400).json({ error: `${menuItem.name} is marked unavailable` });
-    }
-    if (!Number.isInteger(qty) || qty < 1 || qty > 99) {
-      return res.status(400).json({ error: `Invalid quantity for ${menuItem.name}` });
-    }
-    const note = cleanNote(rawNote);
-    if (note === null) return res.status(400).json({ error: `The note on ${menuItem.name} is too long (${NOTE_MAX} characters at most)` });
-    // A steak stocked piece by piece is sold as one piece: its weight (and so its price) is the piece's.
-    let piece;
-    try { piece = byWeight(menuItem) ? pieceForSale(menuItem, pieceId) : null; } catch (e) { return res.status(409).json({ error: e.message }); }
-    if (piece && (qty !== 1 || picked.has(piece.id))) return res.status(400).json({ error: `Each ${menuItem.name} piece is sold once, one per line` });
-    if (piece) picked.add(piece.id);
-    const grams = piece ? piece.grams : typedGrams;
-    const sold = sellAs(menuItem, grams);
-    if (typeof sold === 'string') return res.status(400).json({ error: sold });
-    // An add-on (Honey, Extra Gravy…) added to a drink or dish says which one, and goes to the station making it.
-    const parent = menuItem.addon_for && forMenuItemId != null ? findSellable.get(Number(forMenuItemId)) : null;
-    if (parent && note && `for ${parent.name}, ${note}`.length > NOTE_MAX) return res.status(400).json({ error: `The note on ${menuItem.name} is too long (${NOTE_MAX} characters at most)` });
-    const station = parent ? prepStation(parent) ?? prepStation(menuItem) : prepStation(menuItem);
-    lines.push({ menuItem, qty, note: parent ? `for ${parent.name}${note ? `, ${note}` : ''}` : note, station, ...sold, piece_id: piece?.id ?? null });
-  }
+  const rungUpAt = saleTime(createdAt), read = readLines(items, rungUpAt);
+  if (read.error) return res.status(read.status).json({ error: read.error });
+  const { lines } = read;
 
   let bill;
   try { bill = diningTotals({ discount, submissions: [{ lines: lines.map(l => ({ qty: l.qty, unit_price_cents: l.unit_price_cents })) }] }, TAX_RATE); }

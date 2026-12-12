@@ -192,7 +192,8 @@ app.get('/api/admin/activity', (req, res) => {
     entries.push({ at: o.created_at, who: o.staff_name ?? (o.station === 'barista' ? 'Waiter screen' : 'Cashier screen'), action: 'order',
       what: `Order #${receiptLabel(o)} · ${money(o.total_cents)}${o.table_name ? ` · ${o.table_name}` : ''}${o.payment_method && o.payment_method !== 'cash' ? ` · by ${paymentLabel(o.payment_method)}` : ''}${o.status === 'voided' ? ' · VOIDED' : ''}` });
   // 'sold' and 'returned' stock rows are written automatically by each sale, so they'd only repeat the orders.
-  for (const m of db.prepare("SELECT l.at, l.actor, l.actor_name, l.kind, l.change, l.quantity_after, l.note, i.name, i.unit FROM inventory_log l JOIN inventory_items i ON i.id = l.item_id WHERE l.at >= ? AND l.kind NOT IN ('sold', 'returned')").all(since))
+  // On the house orders ('house') show in the inventory only, never in this history.
+  for (const m of db.prepare("SELECT l.at, l.actor, l.actor_name, l.kind, l.change, l.quantity_after, l.note, i.name, i.unit FROM inventory_log l JOIN inventory_items i ON i.id = l.item_id WHERE l.at >= ? AND l.kind NOT IN ('sold', 'returned', 'house')").all(since))
     entries.push({ at: m.at, who: m.actor_name ?? m.actor, action: `stock.${m.kind}`,
       what: `${STOCK_WORDS[m.kind] ?? m.kind} ${m.name}: ${m.change > 0 ? '+' : ''}${m.change} ${m.unit} → now ${m.quantity_after} ${m.unit}${m.note ? ` · ${m.note}` : ''}` });
   entries.sort((a, b) => b.at.localeCompare(a.at));

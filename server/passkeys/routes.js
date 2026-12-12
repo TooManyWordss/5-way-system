@@ -8,7 +8,7 @@ import { db } from '../core/db.js';
 import { pinAllowed } from '../core/settings.js';
 import { logActivity } from '../sales/orders.js';
 import { app, storeBroadcast } from '../core/http.js';
-import { pagesOf } from '../owners/accounts.js';
+import { pagesOf, powersOf } from '../owners/accounts.js';
 
 // ---------- Face ID, Touch ID and fingerprint (passkeys) ----------
 // The device checks the face or finger; the server only checks a signature against the
@@ -91,7 +91,7 @@ app.get('/api/me', (req, res) => {
     return res.status(401).json({ error: 'Please log in' });
   }
   // On the admin panel: the Developer (the store's admin password) or an admin account with its role and pages.
-  const account = session.role === 'admin' && session.staff ? { role: session.staff.admin_role, pages: pagesOf(session.staff) } : null;
+  const account = session.role === 'admin' && session.staff ? { role: session.staff.admin_role, pages: pagesOf(session.staff), powers: powersOf(session.staff) } : null;
   res.json({ role: session.role, name: session.staff?.name ?? null, developer: session.role === 'admin' && !session.staff, account });
 });
 

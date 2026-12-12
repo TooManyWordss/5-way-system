@@ -17,7 +17,7 @@ type Data = { days: number; cover: number; totals: Record<string, number>; items
 type Day = { date: string; in: number; out: number; wasted: number; variance: number; level: number };
 type ItemData = { item: Row; days: number; series: Day[]; log: { id: number; at: string; kind: string; change: number; quantity_after: number; actor: string; actor_name: string | null; note: string | null }[] };
 
-const KIND_LABEL: Record<string, string> = { added: 'Added', count: 'Counted', received: 'Received', used: 'Used / wasted', edited: 'Edited', sold: 'Sold', returned: 'Returned (void)', prep: 'Used in prep', prepped: 'Prepped' };
+const KIND_LABEL: Record<string, string> = { added: 'Added', count: 'Counted', received: 'Received', used: 'Used / wasted', edited: 'Edited', sold: 'Sold', house: 'On the house', returned: 'Returned (void)', prep: 'Used in prep', prepped: 'Prepped' };
 const ACTOR: Record<string, string> = { pos: 'Cashier', barista: 'Waiter', kitchen: 'Kitchen', inventory: 'Inspector', admin: 'Admin' };
 const cents = (c: number | null | undefined) => c == null ? '—' : money(c);
 const qty = (n: number, unit: string) => `${peso(n)} ${unit}`;

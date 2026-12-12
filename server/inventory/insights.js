@@ -6,7 +6,7 @@ import { inventoryItems, roundQty } from './stock.js';
 // For the inventory office and the inspector: per item, what was used and how fast, what's left in days, what
 // was received and what it cost, what was thrown away, and how counts compared with what the system expected.
 // All from inventory_log: change is + for stock in, − for stock out; a count's change is counted − expected.
-const OUT = ['sold', 'returned', 'prep', 'used']; // stock taken out by selling (returns put it back), prepping, using up
+const OUT = ['sold', 'returned', 'prep', 'used', 'house']; // stock taken out by selling (returns put it back), prepping, using up, On the house
 const DAY_MS = 86_400_000;
 const localDay = (iso) => new Date(iso).toLocaleDateString('en-CA');
 const clamp = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : d; };

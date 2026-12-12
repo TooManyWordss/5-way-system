@@ -61,10 +61,10 @@ export function readSession(cookieHeader = '') {
   if (!(Number(expires) > Date.now())) return null;
   const staffId = modern ? Number(parts[3]) : parts.length === 4 ? Number(parts[2]) : 0;
   if (!staffId) return { role, staff: null };
-  const staff = db.prepare('SELECT id, name, role, owner, admin_role, admin_pages FROM staff WHERE id = ? AND active = 1').get(staffId);
+  const staff = db.prepare('SELECT id, name, role, owner, admin_role, admin_pages, admin_powers FROM staff WHERE id = ? AND active = 1').get(staffId);
   // The admin panel with a person's id is an admin account (see owners/accounts.js): it ends as soon as they lose it.
   if (!staff || (role === 'admin' && !staff.admin_role)) return null;
-  return { role, staff: { id: staff.id, name: staff.name, role: staff.role, owner: !!staff.owner, admin_role: staff.admin_role, admin_pages: staff.admin_pages } };
+  return { role, staff: { id: staff.id, name: staff.name, role: staff.role, owner: !!staff.owner, admin_role: staff.admin_role, admin_pages: staff.admin_pages, admin_powers: staff.admin_powers } };
 }
 
 export function sessionCookie(req, value, maxAgeSeconds) {

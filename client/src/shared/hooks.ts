@@ -49,7 +49,7 @@ export function useLive(onEvent?: (event: string, data: any) => void, asks?: Liv
   useEffect(() => {
     const socket: Socket = io({ withCredentials: true, auth: { store: STORE, screen: roleFromPath() } });
     const share = () => socket.emit('printer.share', asked.current?.share?.() ?? null);
-    socket.on('connect', () => { setState('Live'); share(); });
+    socket.on('connect', () => { setState('Live'); share(); for (const name of ['chat.live', 'house.live']) window.dispatchEvent(new Event(name)); }); // and catch up on what came in while offline
     window.addEventListener('printer.share', share);
     socket.on('disconnect', () => setState('Offline'));
     // The server asks before the till decides whether to print a paper slip: a screen that answers is really there.
@@ -58,8 +58,8 @@ export function useLive(onEvent?: (event: string, data: any) => void, asks?: Liv
     // The server asks a station to print a slip now (an ORDER CANCELLED slip): the screen answers whether it did.
     socket.on('slip.print', async (data: any, answer?: (r: object) => void) => answer?.({ ok: await (asked.current?.print?.(data) ?? Promise.resolve(false)).catch(() => false) }));
     socket.on('connect_error', (e) => { setState('Offline'); if (e.message === 'unauthorized') { clearCachedSessions(); location.href = storeUrl(`/login?role=${roleFromPath()}`); } });
-    const events = ['order.created','order.updated','ticket.updated','menu.requested','menu.updated','inventory.updated','inventory.low','security.updated','stores.updated','tables.updated','dining.updated','screens.updated','pickup.updated','bill.requested','slips.unprinted','pin.used','requests.updated','printers.updated','messages.updated','shift.ended','order.paid','menu.tillChanged','menu.priceRise'];
-    events.forEach((event) => socket.on(event, (data) => { if(['dining.updated','tables.updated','order.created','order.updated','ticket.updated','pickup.updated'].includes(event)) window.dispatchEvent(new Event('dining.live')); if(event==='messages.updated') window.dispatchEvent(new Event('messages.live')); if(event==='menu.tillChanged') window.dispatchEvent(new Event('menutill.live')); if(event==='menu.priceRise') window.dispatchEvent(new Event('pricerise.live')); if(['shift.ended','order.created','order.updated','order.paid'].includes(event)) window.dispatchEvent(new Event('shift.live')); onEvent?.(event, data); }));
+    const events = ['order.created','order.updated','ticket.updated','menu.requested','menu.updated','inventory.updated','inventory.low','security.updated','stores.updated','tables.updated','dining.updated','screens.updated','pickup.updated','bill.requested','slips.unprinted','pin.used','requests.updated','printers.updated','messages.updated','shift.ended','order.paid','menu.tillChanged','menu.priceRise','chat.updated','house.updated'];
+    events.forEach((event) => socket.on(event, (data) => { if(['dining.updated','tables.updated','order.created','order.updated','ticket.updated','pickup.updated'].includes(event)) window.dispatchEvent(new Event('dining.live')); if(event==='messages.updated') window.dispatchEvent(new Event('messages.live')); if(event==='chat.updated') window.dispatchEvent(new Event('chat.live')); if(event==='house.updated') window.dispatchEvent(new Event('house.live')); if(event==='menu.tillChanged') window.dispatchEvent(new Event('menutill.live')); if(event==='menu.priceRise') window.dispatchEvent(new Event('pricerise.live')); if(['shift.ended','order.created','order.updated','order.paid'].includes(event)) window.dispatchEvent(new Event('shift.live')); onEvent?.(event, data); }));
     return () => { window.removeEventListener('printer.share', share); socket.disconnect(); };
   }, [onEvent]);
   return state;

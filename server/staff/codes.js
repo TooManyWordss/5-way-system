@@ -53,6 +53,7 @@ export function rememberUser(role, staff, action) { setSetting(`last_user_${role
 const RULES = [
   { method: 'POST', path: /^\/api\/tables\/\d+\/(pay|bill-out)$/, role: 'pos', action: 'bill out', cap: 'pay' },
   { method: 'POST', path: /^\/api\/orders$/, role: 'pos', action: 'ring up an order', cap: 'order' },
+  { method: 'POST', path: /^\/api\/house-orders$/, role: 'pos', action: 'ask for an on the house order', cap: 'order' },
   { method: 'POST', path: /^\/api\/orders$/, role: 'barista', action: 'send an order', cap: 'order' },
   { method: 'POST', path: /^\/api\/tables\/\d+\/request-bill$/, role: 'barista', action: 'ask for the bill', cap: 'bill' },
   { method: 'POST', path: /^\/api\/tables\/\d+\/move$/, role: 'pos', action: 'move a table', cap: 'move' },

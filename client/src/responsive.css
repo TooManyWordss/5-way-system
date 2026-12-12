@@ -140,3 +140,20 @@ label.check input[type=checkbox],label.check input[type=radio]{width:auto;min-wi
 .orders-list tr.detail>td>*{position:sticky;left:0;box-sizing:border-box;width:min(100%,calc(100vw - 72px));white-space:normal}
 .orders-list tr.detail>td>.ol-order{width:min(calc(100% - 16px),calc(100vw - 88px));margin-left:8px}
 .orders-list tr.detail>td>.ol-visit,.orders-list tr.detail>td>.ol-total{margin-left:0;margin-right:0;padding-left:8px;padding-right:8px}
+
+/* Direct chat (staff screens and the admin panel) */
+.msg-head{margin:14px 0 8px;font-size:.95rem;color:var(--muted)}.msg-head:first-of-type{margin-top:0}
+.chat-people{display:grid;gap:8px;align-content:start;min-width:0}.chat-people .msg-row{min-width:0;width:100%}.chat-people .msg-row.open{border-color:var(--text)}
+.chat{display:grid;gap:10px;min-width:0}
+.chat-list{list-style:none;margin:0;padding:10px;display:flex;flex-direction:column;gap:8px;height:min(420px,48dvh);overflow-y:auto;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.chat-list li{display:grid;gap:2px;max-width:85%}.chat-list li p{margin:0;padding:9px 12px;border-radius:12px;background:var(--surface-2);white-space:pre-wrap;overflow-wrap:anywhere}.chat-list li small{color:var(--muted);font-size:.78rem}
+.chat-list li.theirs{align-self:flex-start}.chat-list li.mine{align-self:flex-end;justify-items:end}.chat-list li.mine p{background:color-mix(in srgb,var(--accent) 14%,var(--surface))}
+.chat-list .chat-note{margin:auto;text-align:center;color:var(--muted)}.chat-day{justify-self:center;color:var(--muted);font-size:.78rem;font-weight:700;padding:4px 0}
+.chat-write{display:flex;gap:8px}.chat-write input{flex:1;min-width:0;min-height:46px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);font:inherit;font-size:16px}
+.admin-chat{display:grid;grid-template-columns:minmax(220px,320px) minmax(0,1fr);gap:16px}.admin-chat-open{min-width:0}.admin-chat-open h3{margin:0 0 8px}
+@media(max-width:760px){.admin-chat{grid-template-columns:minmax(0,1fr)}}
+/* On the house */
+.seats-actions{display:flex;gap:10px;flex-wrap:wrap}.order-for.house{border-width:2px}
+.house-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}.house-card{border:1px solid var(--border);border-radius:var(--radius);padding:14px}.house-card h3{margin:0}
+.house-items{list-style:none;margin:10px 0;padding:0;display:grid;gap:6px}.house-items small{display:block;color:var(--muted);padding-left:1.6em}.house-people{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+.house-done{list-style:none;margin:0;padding:0}.house-done li{display:grid;gap:3px;padding:10px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}.house-done li:last-child{border:0}

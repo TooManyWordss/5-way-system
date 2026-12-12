@@ -27,7 +27,7 @@ test('admin accounts: the Developer gives out Owner, Manager, Viewer and Invento
 
     // Owner: everything except the Developer's login and the accounts.
     const owner = await as('rico-owner-pass');
-    assert.deepEqual((await request('/api/me?role=admin', owner)).data.account, { role: 'owner', pages: [] });
+    assert.deepEqual((await request('/api/me?role=admin', owner)).data.account, { role: 'owner', pages: [], powers: [] });
     assert.equal((await request('/api/admin/security', owner)).status, 200);
     assert.equal((await request('/api/admin/staff', owner, { name: 'Ben', role: 'barista' })).status, 201);
     assert.equal((await request('/api/admin/accounts', owner)).status, 403);

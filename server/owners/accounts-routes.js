@@ -3,13 +3,14 @@ import { app, io } from '../core/http.js';
 import { logActivity } from '../sales/orders.js';
 import { codeTaken, isCode, setCode } from '../staff/codes.js';
 import { rolesOf } from '../staff/roles.js';
-import { ACCOUNT_LABEL, ACCOUNT_ROLES, checkAccountPassword, PAGES, pagesOf, setAccountPassword } from './accounts.js';
+import { ACCOUNT_LABEL, ACCOUNT_ROLES, checkAccountPassword, PAGES, pagesOf, POWERS, powersOf, setAccountPassword } from './accounts.js';
 
 // ---------- Developer: admin accounts (see accounts.js) ----------
-// Only the Developer reaches these (accountAllows keeps every account out of /api/admin/accounts).
-const list = () => db.prepare(`SELECT id, name, role, roles, admin_role, admin_pages, created_at, (code IS NOT NULL OR code_hash IS NOT NULL) AS has_code
+// Only the Developer reaches these, except that an account with the 'admins' right sees the list and adds accounts
+// (see accountAllows).
+const list = () => db.prepare(`SELECT id, name, role, roles, admin_role, admin_pages, admin_powers, created_at, (code IS NOT NULL OR code_hash IS NOT NULL) AS has_code
   FROM staff WHERE active = 1 AND admin_role IS NOT NULL ORDER BY name`).all()
-  .map((s) => ({ id: s.id, name: s.name, role: s.admin_role, pages: pagesOf(s), has_code: !!s.has_code, screens: rolesOf(s), created_at: s.created_at }));
+  .map((s) => ({ id: s.id, name: s.name, role: s.admin_role, pages: pagesOf(s), powers: powersOf(s), has_code: !!s.has_code, screens: rolesOf(s), created_at: s.created_at }));
 const readAccess = (body) => {
   const role = body?.role;
   if (!ACCOUNT_ROLES.includes(role)) return { error: 'Choose a role: Owner, Manager, Viewer or Inventory office' };
@@ -18,16 +19,19 @@ const readAccess = (body) => {
   return { role, pages };
 };
 // Owners' codes open every screen; nobody else's admin role changes their screens.
+const savePowers = (id, value) => { if (Array.isArray(value)) db.prepare('UPDATE staff SET admin_powers = ? WHERE id = ?').run(JSON.stringify(Object.keys(POWERS).filter((p) => value.includes(p))), id); };
 const save = (id, { role, pages }) => db.prepare('UPDATE staff SET admin_role = ?, admin_pages = ?, owner = ? WHERE id = ?').run(role, JSON.stringify(pages), role === 'owner' ? 1 : 0, id);
 const endSessions = (id) => { for (const socket of io.sockets.sockets.values()) if (socket.data.staffId === id && socket.data.role === 'admin') socket.disconnect(true); };
 
 app.get('/api/admin/accounts', (req, res) => {
-  res.json({ accounts: list(), roles: ACCOUNT_LABEL, pages: Object.fromEntries(Object.entries(PAGES).map(([id, p]) => [id, p.label])),
+  res.json({ accounts: list(), developer: !req.staff, powers: POWERS, roles: ACCOUNT_LABEL, pages: Object.fromEntries(Object.entries(PAGES).map(([id, p]) => [id, p.label])),
     candidates: db.prepare('SELECT id, name FROM staff WHERE active = 1 AND admin_role IS NULL ORDER BY name').all() });
 });
 app.post('/api/admin/accounts', (req, res) => {
   const access = readAccess(req.body);
   if (access.error) return res.status(400).json({ error: access.error });
+  // An account can't hand out more than it has: only the Developer and owners make another owner.
+  if (req.staff && access.role === 'owner' && req.staff.admin_role !== 'owner') return res.status(403).json({ error: 'Only an owner or the Developer can add an owner' });
   const bad = checkAccountPassword(req.body?.password);
   if (bad) return res.status(400).json({ error: bad });
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '', code = req.body?.code ? String(req.body.code) : '';
@@ -46,6 +50,7 @@ app.post('/api/admin/accounts', (req, res) => {
     id = Number(db.prepare("INSERT INTO staff (name, role, roles, active, created_at) VALUES (?, 'account', 'account', 1, ?)").run(name, new Date().toISOString()).lastInsertRowid);
   }
   save(id, access);
+  savePowers(id, req.staff ? [] : req.body.powers ?? []); // extra rights come from the Developer only
   setAccountPassword(id, req.body.password);
   if (code) setCode(id, code);
   const who = db.prepare('SELECT name FROM staff WHERE id = ?').get(id).name;
@@ -58,6 +63,7 @@ app.put('/api/admin/accounts/:id', (req, res) => {
   const access = readAccess(req.body);
   if (access.error) return res.status(400).json({ error: access.error });
   save(s.id, access);
+  savePowers(s.id, req.body.powers);
   logActivity(req, 'account.changed', `${s.name}’s admin account is now ${ACCOUNT_LABEL[access.role]}${access.pages.length ? ` (${access.pages.map((p) => PAGES[p].label).join(', ')})` : ''}`);
   endSessions(s.id);
   res.json({ ok: true });
@@ -76,7 +82,7 @@ app.delete('/api/admin/accounts/:id', (req, res) => {
   const s = db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1 AND admin_role IS NOT NULL').get(Number(req.params.id));
   if (!s) return res.status(404).json({ error: 'Account not found' });
   const accountOnly = !rolesOf(s).length;
-  db.prepare("UPDATE staff SET admin_role = NULL, admin_pages = '[]', owner = 0, owner_password = NULL, active = ? WHERE id = ?").run(accountOnly ? 0 : 1, s.id);
+  db.prepare("UPDATE staff SET admin_role = NULL, admin_pages = '[]', admin_powers = '[]', owner = 0, owner_password = NULL, active = ? WHERE id = ?").run(accountOnly ? 0 : 1, s.id);
   if (accountOnly) db.prepare('DELETE FROM passkeys WHERE staff_id = ?').run(s.id);
   logActivity(req, 'account.removed', `Removed ${s.name}’s admin account`);
   endSessions(s.id);

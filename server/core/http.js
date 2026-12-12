@@ -58,7 +58,7 @@ export const printerHolders = (store = currentStore()) => Object.fromEntries(PRI
 export async function askPrinter(printer, payload, store = currentStore(), ms = 8000) {
   for (const host of holders(store, printer)) {
     const ok = host.data.role === 'kitchen'
-      ? (await Promise.all((payload.slips ?? []).map((slip) => host.timeout(ms).emitWithAck('slip.print', slip).then((r) => !!r?.ok, () => false)))).every(Boolean) && !payload.copy
+      ? (await Promise.all((payload.slips ?? []).map((slip) => host.timeout(ms).emitWithAck('slip.print', slip).then((r) => !!r?.ok, () => false)))).every(Boolean) && !payload.copy && !payload.house
       : !!(await host.timeout(ms).emitWithAck('slips.takeover', { ...payload, shared: true }).catch(() => null))?.ok;
     if (ok) return true;
   }

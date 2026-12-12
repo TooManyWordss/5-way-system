@@ -60,7 +60,8 @@ export function announceStock(req, before, after) {
 // `soldByMenuItem` maps menu item id -> how many more were sold (negative when returned).
 // Call inside the sale's transaction; call the returned function after COMMIT to tell the screens.
 // Stock may go below zero: the sale happened, so the count was wrong and needs a recount.
-export function applyRecipes(req, soldByMenuItem, note) {
+// `kind` names the stock change when it isn't a sale (an On the house order).
+export function applyRecipes(req, soldByMenuItem, note, kind = null) {
   const changed = new Map(); // inventory id -> stock before the first change
   const recipe = db.prepare(
     `SELECT r.qty, i.* FROM menu_recipes r JOIN inventory_items i ON i.id = r.inventory_item_id
@@ -76,7 +77,7 @@ export function applyRecipes(req, soldByMenuItem, note) {
       const change = -perItem * sold;
       const quantity = roundQty(item.quantity + change);
       update.run(quantity, now, req.staff?.name ?? ROLE_LABEL[req.role], item.id);
-      logStock(req, { ...item, quantity }, sold > 0 ? 'sold' : 'returned', change, note);
+      logStock(req, { ...item, quantity }, kind ?? (sold > 0 ? 'sold' : 'returned'), change, note);
     }
   }
   return () => {

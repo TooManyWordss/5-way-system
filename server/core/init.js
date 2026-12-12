@@ -13,6 +13,7 @@ import { seedStaff } from '../staff/seed.js';
 import { initPinSchema } from '../staff/pins.js';
 import { initRolesSchema } from '../staff/roles.js';
 import { initRequestSchema } from '../sales/request-store.js';
+import { initHouseSchema } from '../sales/house-schema.js';
 import { initPieceSchema } from '../inventory/piece-store.js';
 
-for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); initPinSchema(); initRolesSchema(); initRequestSchema(); seedMenu(); seedInventory(); seedSheets20261205(); seedMerch20261210(); seedFries20261210(); initPieceSchema(); seedTables(); seedStaff(); initDiningSchema(db); initShiftSchema(); initAccountSchema(); initMessageSchema(); initTillMenuSchema(); initPriceRiseSchema(); });
+for (const store of Object.keys(STORES)) storeContext.run(store, () => { initSchema(); initPinSchema(); initRolesSchema(); initRequestSchema(); seedMenu(); seedInventory(); seedSheets20261205(); seedMerch20261210(); seedFries20261210(); initPieceSchema(); seedTables(); seedStaff(); initDiningSchema(db); initShiftSchema(); initAccountSchema(); initMessageSchema(); initHouseSchema(); initTillMenuSchema(); initPriceRiseSchema(); });

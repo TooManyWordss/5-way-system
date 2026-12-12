@@ -26,5 +26,19 @@ export function initMessageSchema() {
       seen_at     TEXT    NOT NULL,
       PRIMARY KEY (message_id, reader)
     );
+    -- Direct chat between a screen (or the person on it) and one admin (routes in ./chat.js).
+    CREATE TABLE IF NOT EXISTS admin_chats (
+      id         INTEGER PRIMARY KEY,
+      admin_id   INTEGER NOT NULL, -- the admin account (staff id); 0 is the Developer
+      peer       TEXT    NOT NULL, -- "s:12" (a person) or "screen:pos" (a screen on its shared PIN)
+      peer_name  TEXT    NOT NULL,
+      screen     TEXT    NOT NULL, -- the screen they last wrote from
+      from_admin INTEGER NOT NULL,
+      from_name  TEXT    NOT NULL,
+      body       TEXT    NOT NULL,
+      created_at TEXT    NOT NULL,
+      seen_at    TEXT              -- when the other side read it
+    );
+    CREATE INDEX IF NOT EXISTS idx_admin_chats ON admin_chats(admin_id, peer, id);
   `);
 }
