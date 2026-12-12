@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../shared/api';
-import { dateLabel, time } from '../shared/format';
+import { actorName, dateLabel, time } from '../shared/format';
 import { Panel } from '../shared/ui';
 
 type Entry = { at: string; who: string; action: string; what: string };
@@ -17,7 +17,7 @@ export function ActivityHistory({ liveTick = 0 }: { liveTick?: number }) {
   useEffect(() => { void api<{ entries: Entry[] }>(`/api/admin/activity?days=${days}`).then(d => setEntries(d.entries)).catch(() => setEntries([])); }, [days, liveTick]);
   const byDay = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    const shown = (entries ?? []).filter(e => !q || e.who.toLowerCase().includes(q) || e.what.toLowerCase().includes(q));
+    const shown = (entries ?? []).filter(e => !q || actorName(e.who).toLowerCase().includes(q) || e.what.toLowerCase().includes(q));
     const groups: { day: string; rows: Entry[] }[] = [];
     for (const e of shown) {
       const day = manilaDay(e.at);
@@ -32,7 +32,7 @@ export function ActivityHistory({ liveTick = 0 }: { liveTick?: number }) {
     <p className="hint">Every order, bill out, table, menu and stock action, with the person who typed their staff code for it. The newest is on top.</p>
     {entries === null ? <p className="hint">Loading…</p> : !byDay.length ? <p className="hint">Nothing in this period{filter ? ' matches the filter' : ''}.</p> : byDay.map(g => <div className="activity-day" key={g.day}>
       <h3>{dateLabel(g.day)} · {g.rows.length} action{g.rows.length === 1 ? '' : 's'}</h3>
-      <ul className="log-list">{g.rows.map((e, n) => <li key={`${e.at}-${n}`}><span className="log-time">{time(e.at)}</span><b className="log-actor">{e.who}</b><span>{e.what}</span></li>)}</ul>
+      <ul className="log-list">{g.rows.map((e, n) => <li key={`${e.at}-${n}`}><span className="log-time">{time(e.at)}</span><b className="log-actor">{actorName(e.who)}</b><span>{e.what}</span></li>)}</ul>
     </div>)}
   </Panel>;
 }

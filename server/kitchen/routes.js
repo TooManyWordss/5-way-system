@@ -67,19 +67,21 @@ app.get('/api/pos/ready', (req, res) => res.json(readyForPickup(stationOf(req, r
 export const announcePickup = () => storeBroadcast(['pos', 'barista']).emit('pickup.updated');
 
 // Which station a screen is: the barista's drinks display, or the kitchen. Older lines without one are the kitchen's.
-const stationOfScreen = (req) => (req.role === 'barista' || req.query?.station === 'barista' || req.body?.station === 'barista' ? 'barista' : 'kitchen');
+const stationOfScreen = (req) => (req.role === 'barista' || req.role === 'pos' || req.query?.station === 'barista' || req.body?.station === 'barista' ? 'barista' : 'kitchen');
 const ON_STATION = "COALESCE(station, 'kitchen') = ?";
 
 // Kitchen or barista display: today's tickets with something still to make there, oldest first. Tickets left
 // open on earlier days aren't shown, so forgotten ones never push today's orders off the screen.
-app.get('/api/kitchen/tickets', (req, res) => {
+const openTickets = (station) => {
   const [from] = dayRange();
-  const open = db
+  return attachItems(db
     .prepare(`SELECT * FROM orders o WHERE kitchen_status IN ('new', 'preparing') AND status IN ('paid', 'open', 'held') AND created_at >= ?
       AND EXISTS (SELECT 1 FROM order_items WHERE order_id = o.id AND sends_to_kitchen = 1 AND qty > 0 AND kitchen_ready_at IS NULL AND ${ON_STATION}) ORDER BY id`)
-    .all(from, stationOfScreen(req));
-  res.json(attachItems(open));
-});
+    .all(from, station));
+};
+app.get('/api/kitchen/tickets', (req, res) => res.json(openTickets(stationOfScreen(req))));
+// The Barista panel on the cashier's screen (under /api/pos, as /api/kitchen is for the station screens only).
+app.get('/api/pos/barista-tickets', (req, res) => res.json(openTickets('barista')));
 
 // After a station moves items along, the order is new until something starts, preparing while anything is
 // left to make (at either station), and ready when the last item is.
@@ -94,7 +96,7 @@ function settleTicket(order, now) {
 }
 
 // Kitchen or barista -> server: start or finish everything on a ticket that is made at that station.
-app.patch('/api/orders/:id/kitchen', requireRole('kitchen', 'barista'), (req, res) => {
+app.patch('/api/orders/:id/kitchen', requireRole('kitchen', 'barista', 'pos'), (req, res) => {
   const { status } = req.body ?? {}, station = stationOfScreen(req);
   const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(req.params.id));
   if (!order) return res.status(404).json({ error: 'Order not found' });
@@ -115,7 +117,7 @@ app.patch('/api/orders/:id/kitchen', requireRole('kitchen', 'barista'), (req, re
     throw err;
   }
   const updated = loadOrder(order.id);
-  storeBroadcast(['kitchen', 'barista', 'admin']).emit('ticket.updated', updated);
+  storeBroadcast(['kitchen', 'barista', 'pos', 'admin']).emit('ticket.updated', updated);
   if (status === 'ready') announcePickup();
   res.json(updated);
 });
@@ -123,13 +125,14 @@ app.patch('/api/orders/:id/kitchen', requireRole('kitchen', 'barista'), (req, re
 // Kitchen -> server: move one item along: waiting -> cooking -> ready (or back, if tapped by mistake).
 // Body { state: 'waiting' | 'cooking' | 'ready' }; the older { ready: true/false } still works.
 // The ticket counts as started once any item is, and is finished when the last item is ready.
-app.patch('/api/orders/:id/items/:itemId/kitchen', requireRole('kitchen', 'barista'), (req, res) => {
+app.patch('/api/orders/:id/items/:itemId/kitchen', requireRole('kitchen', 'barista', 'pos'), (req, res) => {
   const state = typeof req.body?.ready === 'boolean' ? (req.body.ready ? 'ready' : 'waiting') : req.body?.state;
   if (!['waiting', 'cooking', 'ready'].includes(state)) return res.status(400).json({ error: 'state must be waiting, cooking or ready' });
   const order = db.prepare("SELECT * FROM orders WHERE id = ? AND status IN ('paid', 'open', 'held')").get(Number(req.params.id));
   if (!order || !['new', 'preparing'].includes(order.kitchen_status)) return res.status(409).json({ error: 'This ticket is no longer open' });
   const item = db.prepare('SELECT * FROM order_items WHERE id = ? AND order_id = ? AND sends_to_kitchen = 1').get(Number(req.params.itemId), order.id);
-  if (!item) return res.status(404).json({ error: 'Item not found on this ticket' });
+  // The cashier's screen has the barista's queue on it: it moves those items along, never the kitchen's food.
+  if (!item || (req.role === 'pos' && item.station !== 'barista')) return res.status(404).json({ error: 'Item not found on this ticket' });
 
   const now = new Date().toISOString();
   db.exec('SAVEPOINT feature_write');
@@ -145,7 +148,7 @@ app.patch('/api/orders/:id/items/:itemId/kitchen', requireRole('kitchen', 'baris
   }
 
   const updated = loadOrder(order.id);
-  storeBroadcast(['kitchen', 'barista', 'admin']).emit('ticket.updated', updated);
+  storeBroadcast(['kitchen', 'barista', 'pos', 'admin']).emit('ticket.updated', updated);
   // The till hears about every item that becomes ready (or is taken back), not just finished orders.
   if (Boolean(item.kitchen_ready_at) !== (state === 'ready')) announcePickup();
   res.json(updated);

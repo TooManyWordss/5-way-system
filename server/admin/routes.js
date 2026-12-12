@@ -53,7 +53,7 @@ app.get('/api/admin/sales-report', (req, res) => {
     const at = new Date(o.created_at), lines = items.filter((i) => i.order_id === o.id && i.qty > 0);
     let discount = null; try { discount = JSON.parse(o.discount_json ?? 'null'); } catch { /* none */ }
     return {
-      order: receiptLabel(o), status: o.status, station: o.station === 'barista' ? 'Barista' : 'Cashier',
+      order: receiptLabel(o), status: o.status, station: o.station === 'barista' ? 'Waiter' : 'Cashier',
       date: localDate(at), day: WEEKDAYS[at.getDay()], hour: `${String(at.getHours()).padStart(2, '0')}:00`, time: clockOf(o.created_at),
       table: o.table_name ?? 'Counter', guests: o.guests ?? null, customer: o.customer_tag === 'vip' ? 'VIP' : o.customer_tag === 'repeat' ? 'Repeat' : '',
       items: lines.map((i) => ({ name: i.name, category: i.category ?? '', qty: i.qty, unit_price_cents: i.unit_price_cents, note: i.note ?? '' })),
@@ -167,7 +167,7 @@ app.get('/api/admin/history', (req, res) => {
     if (o.status === 'paid') {
       row.order_count++;
       row.gross_cents += o.total_cents;
-    } else {
+    } else if (o.status === 'voided') { // an open table's order is neither a sale nor a void
       row.void_count++;
       row.void_cents += o.total_cents;
     }
@@ -380,7 +380,7 @@ app.get('/api/admin/period', (req, res) => {
       hours[at.getHours()].gross_cents += o.total_cents;
       salesByDay.set(day, (salesByDay.get(day) ?? 0) + o.total_cents);
       receiptsByDay.set(day, (receiptsByDay.get(day) ?? 0) + 1);
-    } else {
+    } else if (o.status === 'voided') {
       bucket.void_count++;
       bucket.void_cents += o.total_cents;
       summary.void_count++;

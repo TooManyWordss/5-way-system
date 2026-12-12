@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../shared/api';
-import { localDay, roleName, time } from '../shared/format';
+import { localDay, roleName, time, todayDate } from '../shared/format';
 import type { Role } from '../shared/types';
 
 // ----- PIN history (owner) -----
@@ -24,7 +24,7 @@ export function PinHistory() {
     return () => window.removeEventListener('admin.pin', live);
   }, [date, load]);
   const go = (next: string | null) => { setDate(next); setPerson(null); };
-  const shownDay = data?.date ?? localDay();
+  const shownDay = data?.date ?? todayDate();
   const rows = (data?.entries ?? []).filter((e: any) => person === null || e.staff_id === person);
   return <section className="panel pin-history">
     <h2>PIN history {data && <span className="pill">{data.entries.length} use{data.entries.length === 1 ? '' : 's'}{data.wrong ? ` · ${data.wrong} wrong` : ''}</span>}</h2>

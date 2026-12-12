@@ -7,7 +7,11 @@ export const dateLabel = (date?: string) => date ? new Date(`${date.slice(0, 10)
 export const rid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 export const roleName: Record<Role, string> = { pos: 'Cashier', barista: 'Waiter', kitchen: 'Kitchen display', inventory: 'Inventory inspector', admin: 'Admin panel' };
 export function localDay(date = new Date()) { return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`; }
-export function todayDate(){return localDay();}
+// Today at the café, whatever time zone the device is set to.
+export function todayDate(){return new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Manila'});}
+// Who did it, for entries recorded under a screen's name instead of a person's.
+const ACTOR:Record<string,string>={pos:'Cashier',barista:'Waiter',kitchen:'Kitchen',inventory:'Inspector',admin:'Admin'};
+export const actorName=(actor?:string|null)=>actor?ACTOR[actor]??actor:'—';
 export function shiftDate(date:string,days:number){const d=new Date(`${date}T12:00:00`);d.setDate(d.getDate()+days);return d.toISOString().slice(0,10);}
 
 // Kitchen grid position by order time, so table and counter tickets interleave first come, first served.

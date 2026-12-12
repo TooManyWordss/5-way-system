@@ -9,6 +9,8 @@ import { Logo } from '../shared/ui';
 export function Login({ role }: { role: Role }) {
   const [secret, setSecret] = useState(''), [error, setError] = useState(''), [setup, setSetup] = useState(false), [code, setCode] = useState(''), [pinAllowed, setPinAllowed] = useState(true), [passkeyAvailable, setPasskeyAvailable] = useState(false), [busy, setBusy] = useState(false);
   useEffect(() => { api<any>(`/api/login-options?role=${role}`).then((d) => { setPinAllowed(d.pin); setPasskeyAvailable(Boolean(window.isSecureContext && window.PublicKeyCredential && (role !== 'admin' || d.passkeys))); }).catch(() => {}); }, [role]);
+  // The Face ID button arrives a moment later and pushes the PIN box down: keep the box in view.
+  useEffect(() => { if (passkeyAvailable && document.activeElement instanceof HTMLInputElement) document.activeElement.scrollIntoView({ block: 'nearest' }); }, [passkeyAvailable]);
   // The all-screens view sends the owner here to sign in, and back there afterwards.
   const home = (to: string) => role === 'admin' && new URLSearchParams(location.search).get('next') === 'terminal' ? storeUrl('/terminal/all') : to;
   const post = <T = any,>(url: string, body: unknown) => api<T>(url, { method: 'POST', body, redirectOnUnauthorized: false });

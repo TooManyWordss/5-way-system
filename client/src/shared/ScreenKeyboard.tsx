@@ -91,11 +91,17 @@ export function ScreenKeyboard() {
       if (typeable(document.activeElement)) return;
       const el = e.target as Element;
       if (Date.now() - pressedAt.current < 1000 && typeable(el) && el.isConnected && el === current.current) { el.focus({ preventScroll: true }); return; }
-      setTarget(null);
+      settle();
     }, 0);
+    // Closing moves the page and dialogs back down, so it waits until the tap that caused it has landed: otherwise
+    // the button being pressed moves away and the tap misses it.
+    let pressing = false, waiting: number | undefined;
+    const settle = () => { window.clearTimeout(waiting); waiting = window.setTimeout(() => { if (pressing) settle(); else if (!typeable(document.activeElement)) setTarget(null); }, 60); };
+    const down = () => { pressing = true; }, up = () => { pressing = false; };
+    document.addEventListener('pointerdown', down, true); document.addEventListener('pointerup', up, true); document.addEventListener('pointercancel', up, true);
     document.addEventListener('focusin', focus); document.addEventListener('focusout', blur);
     if (typeable(document.activeElement)) focus({ target: document.activeElement } as unknown as FocusEvent);
-    return () => { document.removeEventListener('focusin', focus); document.removeEventListener('focusout', blur); };
+    return () => { window.clearTimeout(waiting); document.removeEventListener('pointerdown', down, true); document.removeEventListener('pointerup', up, true); document.removeEventListener('pointercancel', up, true); document.removeEventListener('focusin', focus); document.removeEventListener('focusout', blur); };
   }, [pref]);
 
   const open = pref === 'screen' && !!target && target.isConnected;

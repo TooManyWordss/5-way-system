@@ -711,3 +711,71 @@ td.inv-warn{color:var(--danger);font-weight:800}.inv-item-detail{display:grid;ga
 .tip-icon{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:.85rem;background:var(--surface-2);color:var(--text)}.tip.warn{border-left:4px solid var(--danger)}.tip.warn .tip-icon{background:var(--danger);color:#fff}.tip.good{border-left:4px solid var(--accent)}.tip.good .tip-icon{background:var(--accent);color:var(--accent-text)}
 .trend-up{color:var(--accent);font-weight:700}.trend-down{color:var(--danger);font-weight:700}.sort-head{font:inherit;color:inherit;padding:0}.sort-head.on{text-decoration:underline}tr.selected td{background:var(--surface-2)}tr.muted-row td{color:var(--muted)}
 .price-rise-list{max-height:45vh;overflow:auto;margin:8px 0}
+
+/* The barista's queue on the cashier's screen: a column of its own on the right, with the till making room for it.
+   Where there's no room for both (under 1000px) it opens over the till instead. */
+.pos-shell{--barista-w:clamp(230px,23vw,310px)}
+.barista-dock{position:fixed;z-index:18;top:0;right:0;bottom:0;width:var(--barista-w);box-sizing:border-box;overflow:hidden;background:var(--surface-2);border-left:1px solid var(--border);padding-right:env(safe-area-inset-right)}
+.barista-inner{box-sizing:border-box;min-width:229px;height:100%;padding-left:10px;display:flex;flex-direction:column}
+.barista-grip{position:absolute;z-index:1;top:0;bottom:0;left:0;width:16px;cursor:col-resize;touch-action:none}.barista-grip:after{content:'';position:absolute;top:50%;left:5px;width:4px;height:56px;margin-top:-28px;border-radius:4px;background:var(--border)}.barista-grip:hover:after,.barista-dock.dragging .barista-grip:after{background:var(--accent)}
+.barista-dock[hidden]{display:none}
+.barista-inner>header{touch-action:none;cursor:grab;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px;padding-top:max(12px,env(safe-area-inset-top))}
+.barista-inner>header h2{display:flex;align-items:center;gap:8px;margin:0;font-size:1.1rem}
+.barista-list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:0 10px max(12px,env(safe-area-inset-bottom))}
+.barista-list .dining-kitchen,.barista-list .dining-kitchen .tickets{display:contents}
+.barista-list .dining-sync,.barista-list .dining-outbox{display:none}
+.barista-list .ticket{flex:none;padding:10px;min-width:0}
+.barista-list .ticket-head h2,.barista-list .ticket-head h3{margin:0;font-size:1.1rem}.barista-list .ticket-head h3 span{font-size:.85rem;color:var(--muted)}
+.barista-list .ticket ul{font-size:1rem}.barista-list .ticket-item{font-size:1rem;overflow-wrap:anywhere}
+.barista-list .ticket>.btn{min-height:46px;font-size:1rem}
+.barista-empty{margin:32px 8px;text-align:center;color:var(--muted)}
+.barista-tab{position:fixed;z-index:17;right:0;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;width:36px;padding:14px 0;border:1px solid var(--border);border-right:0;border-radius:12px 0 0 12px;background:var(--surface-2);color:var(--text);font:700 .95rem var(--body);cursor:grab;touch-action:none;box-shadow:var(--shadow)}.barista-tab span{writing-mode:vertical-rl;transform:rotate(180deg)}.barista-tab .tab-count{margin:0}
+body.kb-open .barista-tab{display:none}
+@media (min-width:761px){.pos-shell.barista-away{box-sizing:border-box;padding-right:36px}}
+body.kb-open .barista-dock{bottom:var(--kb-h)}
+@media (min-width:1000px){.pos-shell.with-barista{box-sizing:border-box;padding-right:var(--barista-w)}.pos-shell.with-barista .pickup-alerts{left:calc(50% - var(--barista-w) / 2)}}
+@media (min-width:1000px) and (max-width:1399px){.pos-shell.with-barista[data-view=menu]{grid-template-columns:minmax(0,1fr) 310px}.pos-shell.with-barista .pos-cart{padding-left:12px;padding-right:12px}.pos-shell.with-barista .qty button{width:32px;height:32px}.pos-shell.with-barista .pos-head{flex-wrap:wrap;gap:8px 10px}.pos-shell.with-barista .pos-head .views{order:3;width:100%;overflow-x:auto;justify-content:flex-start}.pos-shell.with-barista .view-tab{padding:7px 11px}.pos-shell.with-barista .printer-strip{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.pos-shell.with-barista .printer-chip{flex:none}}
+@media (min-width:1000px) and (max-width:1199px){.pos-shell.with-barista .view-tab{padding:7px 8px;font-size:.88rem}}
+@media (max-width:999px){.pos-shell{--barista-w:min(340px,100vw)}.barista-dock{z-index:20;box-shadow:-8px 0 30px #0003}}
+@media (max-width:760px){.barista-tab{width:26px;padding:10px 0;font-size:.82rem}.barista-tab .tab-count{min-width:18px;padding:0 4px}}
+@media print{.pos-shell.with-barista,.pos-shell.barista-away{padding-right:0}}
+/* The till's Edit menu page takes the whole width, like the other pages without an order panel. */
+.pos-shell[data-view=editmenu]{grid-template-columns:1fr}
+.pos-shell[data-view=editmenu] .pos-cart{display:none}
+.view.till-menu{overflow:auto;padding:0 20px 20px}.till-menu .tools{padding-left:0;padding-right:0}.till-menu>.hint{margin:0 0 12px}
+/* The order panel's payment buttons shrink to the panel instead of running past its edge. */
+.pos-cart .cart-foot,.pos-cart .pay-area{grid-template-columns:minmax(0,1fr)}
+.pos-cart .quick-cash{grid-template-columns:repeat(5,minmax(0,1fr))}.pos-cart .pay-by{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (min-width:1000px) and (max-width:1399px){.pos-shell.with-barista .cash-btn{padding:0 2px;font-size:.88rem}.pos-shell.with-barista .pay-by .btn{padding-left:4px;padding-right:4px}}
+.btn.big{text-wrap:balance}
+/* Beside the order panel on a small screen, a bill request is just its table: tap it to bill out. */
+@media (min-width:641px) and (max-width:1199px){.pos-shell[data-view=menu] .bill-chip-more{display:none}}
+/* Phones: the till ends before the barista's tab, so the tab never covers a price or button. */
+@media (max-width:760px){.pos-shell.barista-away{box-sizing:border-box;padding-right:26px}.pos-shell.barista-away:has(>.dialog-backdrop){padding-right:26px}}
+@media print{.pos-shell.barista-away{padding-right:0}}
+.barista-list .ti-note{margin-left:0}
+/* The small line on the coloured tile. */
+.tile:first-child .delta{color:inherit;opacity:.85}
+.admin-columns:has(>.tile){grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))}.tile>a.btn{display:inline-block;margin-top:8px}
+/* Wide tables scroll sideways with their buttons staying in view. */
+@media (min-width:761px){td.row-actions{position:sticky;right:0;background:var(--surface);box-shadow:-10px 0 10px -10px #0003}.shift-current td.row-actions{background:color-mix(in srgb,var(--accent) 7%,var(--surface))}}
+.inv-uses{white-space:normal;min-width:130px}
+/* Staff & access: the staff table needs the full width, so the sign-in settings go under it. */
+.security .admin-columns{grid-template-columns:minmax(0,1fr)}.admin-columns>*{min-width:0}
+.security .edit-buttons{grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));margin:0 0 18px}
+.staff-form{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.2fr) auto;margin-bottom:12px}
+@media (max-width:600px){.staff-form{grid-template-columns:1fr}}
+.log-list li{grid-template-columns:70px 120px minmax(0,1fr)}
+@media (max-width:560px){.log-list li{grid-template-columns:62px minmax(0,1fr)}}
+.lp-all{align-content:center}.lp-all .lp-screen-name,.lp-all .lp-screen-state{grid-column:1/-1}
+.report-range input[type=date]{min-height:44px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);font:inherit}
+/* Typing scrolls the box to just above the on-screen keyboard, not behind it. */
+html:has(body.kb-open){scroll-padding-bottom:calc(var(--kb-h) + 12px)}
+body.kb-open .login{min-height:calc(100dvh - var(--kb-h));padding-top:12px;padding-bottom:12px;align-items:center}
+@media (max-height:900px){body.kb-open .login-card>.logo{display:none}body.kb-open .login-card{gap:8px;padding:16px 24px}body.kb-open .login-card .pin-form,body.kb-open .login-card .passkey-area{gap:6px}}
+.overview-caption{margin-top:18px}
+.pin-day input[type=date],input[type=date][aria-label=Day]{min-height:40px;padding:6px 10px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);font:inherit}
+.pay-area .staff-code{display:grid;gap:4px;letter-spacing:normal;color:var(--muted);font-weight:700;font-size:.9rem}.pay-area .staff-code input{width:100%;min-width:0;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);font:inherit;font-size:1.1rem}
+@media (max-width:760px){.pos-shell .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pos-shell .menu-grid{padding-left:12px;padding-right:12px}}
+.inv-details th,.inv-details td{padding-left:5px;padding-right:5px}
+@media (max-width:760px){.pos-shell .menu-content .menu-grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}}

@@ -104,6 +104,7 @@ test('tablet POS survives offline reload and an interrupted payment response wit
     report = await (await context.request.get(`${server.base}/api/admin/day`)).json();
     assert.equal(report.summary.order_count, 1);
     assert.equal(report.orders[0].items.reduce((n, l) => n + l.qty, 0), 3);
+    await page.getByRole('complementary', { name: 'Barista' }).getByRole('button', { name: /Hide/ }).click(); // the barista's column put away
     const rootBounds = await page.locator('.dining-workspace').boundingBox();
     assert.ok(rootBounds.width > 950, 'Tables should use the full tablet width');
     await page.emulateMedia({ media: 'print' });
@@ -130,7 +131,7 @@ test('tablet POS survives offline reload and an interrupted payment response wit
     report = await (await context.request.get(`${server.base}/api/admin/day`)).json();
     assert.equal(report.summary.order_count, 2);
     const seniorSale = report.orders.find(o => !o.visit_id);
-    assert.deepEqual([seniorSale.discount_cents, seniorSale.tax_cents, JSON.parse(seniorSale.discount_json).ids], [Math.round(item.price_cents * 0.2), 0, [{ type: 'Senior', id: 'OSCA-0001' }]]);
+    assert.deepEqual([seniorSale.discount_cents, seniorSale.tax_cents, JSON.parse(seniorSale.discount_json).ids], [Math.round(seniorSale.items[0].unit_price_cents * 0.2), 0, [{ type: 'Senior', id: 'OSCA-0001' }]]);
     await page.getByRole('button', { name: 'Undo saved action', exact: true }).click();
     await page.locator('.dining-global-undo').getByRole('status').waitFor();
     assert.match(await page.locator('.dining-global-undo').innerText(), /Return/);
@@ -291,7 +292,7 @@ test('a table bills out while the till is offline, and the payment sends when th
     // The wifi drops. Another round goes on the table, saved on the tablet, and the table still bills out.
     await context.setOffline(true);
     await page.getByRole('button',{name:/^L-1, .*occupied/}).click();
-    await page.getByRole('button',{name:'Add an order to L-1',exact:true}).click();
+    await page.getByRole('button',{name:'Add to L-1',exact:true}).click();
     await page.getByRole('button',{name:'Yes, L-1',exact:true}).click();
     await sendTo();
     await page.getByRole('button',{name:/^L-1, .*occupied/}).click();

@@ -96,7 +96,7 @@ export function InventoryDetails({ canEdit, notify, refresh, staffCode, title = 
             <td>{i.name}{i.section && <small className="muted"> · {i.section}</small>}</td><td className="num">{qty(i.quantity, i.unit)}</td><td className="num">{peso(i.threshold)}</td><td className="num">{peso(i.used)}</td><td className="num">{peso(i.per_day)}</td>
             <td className={`num${i.days_left != null && i.days_left < cover ? ' inv-warn' : ''}`}>{i.days_left == null ? '—' : i.days_left}</td><td className="num">{peso(i.received)}</td><td className="num">{peso(i.wasted)}</td><td className={`num${i.variance < 0 ? ' inv-warn' : ''}`}>{i.counts ? signed(i.variance) : '—'}</td>
             <td className="num">{i.cost_cents == null ? <span className="muted">—</span> : cents(i.cost_cents)}</td><td className="num">{cents(i.value_cents)}</td>
-            <td>{canEdit && <button className="btn small" onClick={(e) => { e.stopPropagation(); setEditing(i); }}>Edit</button>}</td></tr>)}
+            <td className="row-actions">{canEdit && <button className="btn small" onClick={(e) => { e.stopPropagation(); setEditing(i); }}>Edit</button>}</td></tr>)}
         </Table></div>
         <p className="hint">Tap an item for its day-by-day history. Used = sold, used in prep, and used or thrown away. Days left = on hand ÷ average use per day.</p>
       </>}

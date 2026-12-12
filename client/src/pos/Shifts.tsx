@@ -65,7 +65,7 @@ export function ShiftList({ shifts, title }: { shifts: Shift[]; title: string })
           <td>{s.cashiers.join(', ') || '—'}{s.ended_by && <small className="muted"> · ended by {s.ended_by}</small>}</td>
           <td className="num"><strong>{money(s.revenue_cents)}</strong></td><td className="num">{money(s.cash_cents)}</td><td className="num">{money(s.card_cents)}</td><td className="num">{money(s.qr_cents)}</td>
           <td className="num">{s.order_count}</td><td className="num">{s.void_count ? `${s.void_count} · ${money(s.void_cents)}` : '—'}</td>
-          <td><button className="btn small" onClick={() => setOpen(open === n ? null : n)}>{open === n ? 'Hide' : 'Orders'}</button></td>
+          <td className="row-actions"><button className="btn small" onClick={() => setOpen(open === n ? null : n)}>{open === n ? 'Hide' : 'Orders'}</button></td>
         </tr>
         {open === n && <tr className="detail"><td colSpan={10}>{s.orders.length ? <ul className="shift-orders">{s.orders.map((o) => <li key={o.id} className={o.status}>
           <span className="so-time">{time(o.created_at)}</span><span>#{receipt(o)}{o.table_name ? ` · ${o.table_name}` : ''}{o.staff_name ? ` · ${o.staff_name}` : ''}<small className="muted"> · {o.items.map((i) => `${i.qty} ${i.name}`).join(', ')}</small></span>

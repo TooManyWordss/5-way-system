@@ -187,7 +187,9 @@ export function applyDining(input, operation, context) {
     } else fail('Unknown table action');
     return state;
   }
-  allowed(role, type.startsWith('kitchen.') ? ['kitchen', 'barista'] : ['pos']);
+  // The cashier's screen has the barista's queue on it, so it may start and finish the barista's items, not the food.
+  const baristaAtTill = type.startsWith('kitchen.') && role === 'pos' && p.station === 'barista' && type !== 'kitchen.ack';
+  allowed(role, type.startsWith('kitchen.') && !baristaAtTill ? ['kitchen', 'barista'] : ['pos']);
   const visit = state.visits[targetId];
   version(visit, expectedVersion);
   const editable = () => { if (visit.status !== 'open') fail('This visit is no longer open', 409); };
@@ -244,7 +246,7 @@ export function applyDining(input, operation, context) {
       if (ticketState(submission) === 'ready') submission.acknowledged_seq = submission.change_seq ?? 0;
     } else if (type === 'kitchen.line') {
       const line = submission.lines.find(l => l.id === p.lineId && l.sends_to_kitchen && l.qty);
-      if (!line) fail('Kitchen line not found', 404);
+      if (!line || (baristaAtTill && lineStation(line) !== 'barista')) fail('Kitchen line not found', 404);
       const readyQty = integer(p.ready_qty, 'ready quantity', 0, line.qty);
       if (readyQty > line.ready_qty) line.ready_at = at; else if (!readyQty) line.ready_at = null;
       line.ready_qty = readyQty;
