@@ -239,3 +239,15 @@ test('two Bluetooth printers of the same model never end up as both the kitchen 
   assert.deepEqual(a.got, [9]); assert.deepEqual(b.got, [1, 2, 3]);
   delete globalThis.navigator.bluetooth;
 });
+
+test('prints show Manila time whatever the device is set to, and notes stay indented under their item', () => {
+  const zone = process.env.TZ; process.env.TZ = 'America/Los_Angeles';
+  try {
+    const order = { label: '1001', created_at: '2026-12-13T04:30:00Z', items: [{ name: 'Cappuccino Frappe', qty: 1, unit_price_cents: 20900, note: 'Less sugar, oat milk and extra hot please' }] };
+    const options = { columns: 32, cut: false, drawer: false };
+    const receipt = text(encodeReceipt(order, settings, options)), slip = text(encodeKitchenSlip(order, options));
+    for (const out of [receipt, slip]) assert.match(out, /Dec 13, 12:30\sPM/);
+    assert.match(receipt, /\n    Less sugar/); assert.match(slip, /   - Less sugar/);
+    for (const line of receipt.split('\n').filter((l) => /extra|please/.test(l))) assert.match(line, /^ {4,}\S/);
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+});

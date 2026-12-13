@@ -48,7 +48,7 @@ function ascii(text: string) {
     .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7e]/g, '?');
 }
 const peso = (cents = 0) => `P${(cents / 100).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const clock = (date?: string) => date ? new Date(date).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+const clock = (date?: string) => date ? new Date(date).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 
 class Receipt {
   private bytes: number[] = [];
@@ -75,13 +75,13 @@ class Receipt {
   // "2 x Iced Latte ........ P300.00", wrapping long names onto the next line.
   row(left: string, right: string, width = this.columns) {
     const room = Math.max(1, width - right.length - 1);
-    const words = ascii(left).split(' ');
+    const indent = /^ */.exec(left)![0], words = ascii(left).trim().split(' '); // a note stays indented under its item
     const lines: string[] = [''];
     for (const word of words) {
       const current = lines[lines.length - 1];
-      if (!current) lines[lines.length - 1] = word.slice(0, room);
+      if (!current) lines[lines.length - 1] = `${indent}${word}`.slice(0, room);
       else if (current.length + 1 + word.length <= room) lines[lines.length - 1] = `${current} ${word}`;
-      else lines.push(`  ${word}`.slice(0, room));
+      else lines.push(`${indent}  ${word}`.slice(0, room));
     }
     lines.forEach((l, i) => this.line(i === lines.length - 1 ? l.padEnd(width - right.length) + right : l));
     return this;
