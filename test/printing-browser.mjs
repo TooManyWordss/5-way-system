@@ -233,3 +233,43 @@ test('the till finds its printer by itself, and links back when it drops with th
     assert.deepEqual(errors, []);
   } finally { await browser.close(); await server.close(); }
 });
+
+test('an unpaid table order can be reprinted as the cashier’s copy, with its notes and total', { timeout: 120000 }, async () => {
+  const server = await launch(), browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  try {
+    const errors = [], till = await browser.newContext({ viewport: { width: 1024, height: 768 } });
+    await till.addInitScript(fakeBle);
+    await till.addInitScript(() => { if (!localStorage.getItem('5way.ambiente.printMethod')) localStorage.setItem('5way.ambiente.printMethod', 'ble'); window.__prints = []; window.print = () => window.__prints.push(document.querySelector('.print-receipt')?.innerText ?? ''); });
+    await till.request.post(`${server.base}/api/login`, { data: { role: 'pos', secret: '1234' } });
+    const menu = await (await till.request.get(`${server.base}/api/menu`)).json(), items = menu.items ?? menu;
+    const food = items.find((m) => m.name === 'Spicy Chicken Kebab');
+    const owner = await browser.newContext();
+    await owner.request.post(`${server.base}/api/login`, { data: { role: 'admin', secret: 'test-password' } });
+    const made = await owner.request.post(`${server.base}/api/admin/tables`, { data: { name: 'Garden 1', seats: 4 } });
+    const table = await made.json();
+    assert.ok(made.ok(), JSON.stringify(table));
+    const sent = await till.request.post(`${server.base}/api/orders`, { data: { clientId: 'copy-1', payLater: true, table: { tableId: table.id, guests: 5 }, items: [{ menuItemId: food.id, qty: 2, note: 'dili spicy' }] } });
+    assert.equal(sent.status(), 201, await sent.text());
+    const total = `P${((food.price_cents * 2) / 100).toLocaleString('en-PH', { minimumFractionDigits: 2 })}`;
+    const pos = await till.newPage();
+    pos.on('pageerror', (e) => errors.push(e.message));
+    await pos.goto(`${server.base}/pos`);
+    await pos.getByRole('button', { name: 'Orders', exact: true }).click();
+    await pos.evaluate(() => { window.__printed.length = 0; });
+    await pos.getByRole('button', { name: 'Cashier copy', exact: true }).click();
+    await pos.waitForFunction(() => String.fromCharCode(...window.__printed).includes('Unpaid - on the table bill'), null, { timeout: 15000 });
+    const copy = await printedText(pos);
+    for (const text of [' CASHIER COPY ', '*** REPRINT ***', food.name, '   - dili spicy', 'ORDER TOTAL', total]) assert.ok(copy.includes(text), `${text}\n${copy}`);
+    assert.ok(!copy.includes('KITCHEN ORDER'), copy);
+    // The print screen's version says the same.
+    await pos.evaluate(() => localStorage.setItem('5way.ambiente.printMethod', 'system'));
+    await pos.reload();
+    await pos.getByRole('button', { name: 'Orders', exact: true }).click();
+    await pos.getByRole('button', { name: 'Cashier copy', exact: true }).click();
+    await pos.waitForFunction(() => window.__prints.length > 0, null, { timeout: 15000 });
+    const shown = (await pos.evaluate(() => window.__prints))[0];
+    for (const text of ['CASHIER COPY', 'REPRINT', 'dili spicy', 'ORDER TOTAL']) assert.ok(shown.includes(text), `${text}\n${shown}`);
+    if (process.env.SHOT) await pos.screenshot({ path: process.env.SHOT });
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); await server.close(); }
+});
