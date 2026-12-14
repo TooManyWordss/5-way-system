@@ -269,7 +269,38 @@ test('an unpaid table order can be reprinted as the cashier’s copy, with its n
     await pos.waitForFunction(() => window.__prints.length > 0, null, { timeout: 15000 });
     const shown = (await pos.evaluate(() => window.__prints))[0];
     for (const text of ['CASHIER COPY', 'REPRINT', 'dili spicy', 'ORDER TOTAL']) assert.ok(shown.includes(text), `${text}\n${shown}`);
+    // Bill out: the same items, notes and total print for the customer before they pay.
+    await pos.evaluate(() => { localStorage.setItem('5way.ambiente.printMethod', 'ble'); });
+    await pos.reload();
+    const bytes = () => pos.waitForFunction(() => window.__printed.length > 0).then(() => pos.waitForTimeout(1500)).then(() => printedText(pos));
+    await pos.getByRole('button', { name: 'Orders', exact: true }).click();
+    await pos.evaluate(() => { window.__printed.length = 0; });
+    assert.ok((await till.request.post(`${server.base}/api/tables/${table.id}/print-bill`, { data: {} })).ok());
+    const bill = await bytes();
+    for (const text of ['BILL - NOT YET PAID', food.name, 'dili spicy', 'TOTAL']) assert.ok(bill.includes(text), `${text}\n${bill}`);
+    // Paid: the cashier reprints the copy for the remittance, with how it was paid.
+    const due = (await (await till.request.get(`${server.base}/api/tables/${table.id}/bill`)).json()).orders[0].total_cents;
+    const paid = await till.request.post(`${server.base}/api/tables/${table.id}/pay`, { data: { billId: 'b1', paymentMethod: 'qr', paymentReference: 'GC12345', totalCents: due } });
+    assert.ok(paid.ok(), await paid.text());
+    await pos.getByText('Ref GC12345').waitFor();
+    await pos.evaluate(() => { window.__printed.length = 0; });
+    await pos.getByRole('button', { name: 'Cashier copy', exact: true }).click();
+    const remit = await bytes();
+    for (const text of ['REPRINT', 'dili spicy', 'ORDER TOTAL', 'Paid by', 'Ref: GC12345']) assert.ok(remit.includes(text), `${text}\n${remit}`);
+    assert.ok(!remit.includes('Unpaid'), remit);
+    // Yesterday's orders: reprint only.
+    const yesterday = new Date(Date.now() - 86_400_000);
+    assert.equal((await till.request.post(`${server.base}/api/orders`, { data: { clientId: 'old-1', createdAt: yesterday.toISOString(), cashTenderedCents: 10_000_000, items: [{ menuItemId: food.id, qty: 1, note: 'kahapon' }] } })).status(), 201);
+    await pos.getByLabel('Day', { exact: true }).fill(yesterday.toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }));
+    await pos.getByText('kahapon').waitFor();
+    assert.equal(await pos.locator('.receipt-card').count(), 1);
+    assert.deepEqual(await pos.locator('.receipt-card button').allInnerTexts(), ['Print', 'Cashier copy']);
+    await pos.evaluate(() => { window.__printed.length = 0; });
+    await pos.getByRole('button', { name: 'Cashier copy', exact: true }).click();
+    assert.ok((await bytes()).includes('kahapon'));
     if (process.env.SHOT) await pos.screenshot({ path: process.env.SHOT });
+    await pos.getByRole('button', { name: 'Back to today', exact: true }).click();
+    await pos.getByText('Ref GC12345').waitFor();
     assert.deepEqual(errors, []);
   } finally { await browser.close(); await server.close(); }
 });

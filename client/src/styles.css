@@ -779,3 +779,4 @@ body.kb-open .login{min-height:calc(100dvh - var(--kb-h));padding-top:12px;paddi
 @media (max-width:760px){.pos-shell .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pos-shell .menu-grid{padding-left:12px;padding-right:12px}}
 .inv-details th,.inv-details td{padding-left:5px;padding-right:5px}
 @media (max-width:760px){.pos-shell .menu-content .menu-grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}}
+.orders-day{display:flex;align-items:center;gap:8px;color:var(--muted);font-weight:700}.orders-day input{min-height:40px;padding:6px 10px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);font:inherit}

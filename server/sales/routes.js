@@ -2,7 +2,7 @@ import { currentStore } from '../core/config.js';
 import { NEEDS_REFERENCE, paymentMethod, paymentReference, prepStation, totals as diningTotals } from '../../dining-domain.js';
 import { TAX_RATE } from '../core/config.js';
 import { receiptLabel, requireRole, SELLERS, stationOf } from '../auth/sessions.js';
-import { dayRange, localDate, money } from '../core/dates.js';
+import { dayRange, isDate, localDate, money } from '../core/dates.js';
 import { db } from '../core/db.js';
 import { dayReport, loadOrder, logActivity, saleTime } from './orders.js';
 import { app, notifyOwnerOverview, storeBroadcast } from '../core/http.js';
@@ -384,6 +384,13 @@ export function voidOrder(req, order, reason, { stations = true } = {}) {
   return updated;
 }
 
-// ---------- Cashier and barista: today only, their own till ----------
+// ---------- Cashier and barista: today, their own till ----------
 
 app.get('/api/pos/today', (req, res) => res.json(dayReport(localDate(), stationOf(req, req.query.station))));
+// An earlier day's orders, for the cashier to reprint for the remittance and the records. Only the orders: an
+// earlier day's sales totals stay in the owner panel.
+app.get('/api/pos/orders', requireRole('pos'), (req, res) => {
+  const date = req.query.date;
+  if (!isDate(date) || date > localDate()) return res.status(400).json({ error: 'Choose a day up to today' });
+  res.json({ date, orders: dayReport(date, stationOf(req, req.query.station)).orders });
+});

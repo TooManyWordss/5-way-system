@@ -251,3 +251,8 @@ test('prints show Manila time whatever the device is set to, and notes stay inde
     for (const line of receipt.split('\n').filter((l) => /extra|please/.test(l))) assert.match(line, /^ {4,}\S/);
   } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
 });
+
+test('a long note on the cashier’s copy wraps between words, under its item', () => {
+  const out = text(encodeOrderCopy({ label: '7', items: [{ name: 'Beef Kebab', qty: 2, unit_price_cents: 39900, station: 'kitchen', note: 'dili epapagod og dili epaparat' }], total_cents: 79800 }, { columns: 32, cut: false, drawer: false }));
+  assert.match(out, /\n   - dili epapagod og dili *\n     epaparat *\n/);
+});

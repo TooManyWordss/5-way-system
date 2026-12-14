@@ -200,7 +200,7 @@ export function encodeOrderCopy(r: ReceiptData, options: PrintOptions) {
     p.bold(true).line(section.title).bold(false);
     for (const i of section.lines) {
       p.row(`${i.qty} x ${i.name ?? ''}`, peso(i.qty * (i.unit_price_cents ?? 0)));
-      if (i.note) p.line(`   - ${i.note}`);
+      if (i.note) p.row(`   - ${i.note}`, '');
     }
     p.bold(true).row(`${section.key === 'kitchen' ? 'Food' : section.key === 'barista' ? 'Drinks' : 'Other'} total`, peso(section.total)).bold(false).rule();
   }
@@ -208,6 +208,8 @@ export function encodeOrderCopy(r: ReceiptData, options: PrintOptions) {
   if (r.tax_cents) p.row('Tax', peso(r.tax_cents));
   p.bold(true).size(false, true).row('ORDER TOTAL', peso(orderTotal)).size(false, false).bold(false);
   if (r.status === 'open') p.line('Unpaid - on the table bill');
+  // Reprinted after they paid, for the remittance: how it was paid.
+  if (r.status === 'paid' && r.payment_method) { p.row('Paid by', paymentLabel(r.payment_method).toUpperCase()); if (r.payment_reference) p.line(`Ref: ${r.payment_reference}`); }
   if (r.status === 'held') p.line('Waiter order - approve it in Requests');
   p.rule('=').raw(LF, LF, LF, LF);
   if (options.cut) p.raw(GS, 0x56, 0x42, 0x00);
