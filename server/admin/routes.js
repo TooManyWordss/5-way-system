@@ -181,7 +181,7 @@ app.get('/api/admin/history', (req, res) => {
 
 // Who did what, in one feed for the owner: every order rung up (and by whom), every bill, table and
 // menu change from the activity log, and every stock movement — newest first, going back `days`.
-const STOCK_WORDS = { added: 'Added to stock', count: 'Counted', received: 'Received', used: 'Used', edited: 'Edited', sold: 'Sold', returned: 'Returned', prep: 'Prepped' };
+const STOCK_WORDS = { added: 'Added to stock', removed: 'Removed from stock', count: 'Counted', received: 'Received', used: 'Used', edited: 'Edited', sold: 'Sold', returned: 'Returned', prep: 'Prepped' };
 app.get('/api/admin/activity', (req, res) => {
   const days = Math.min(Math.max(Number.parseInt(req.query.days, 10) || 30, 1), 366);
   const since = new Date(Date.now() - days * 86_400_000).toISOString();

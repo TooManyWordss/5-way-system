@@ -53,7 +53,9 @@ test('the inspector counts stock and sets reorder levels; the owner adds and edi
     const after = (await request('/api/admin/inventory', owner)).data;
     assert.deepEqual([after.items.find((i) => i.id === id).quantity, after.items.find((i) => i.id === id).threshold], [9, 5]);
     assert.ok(after.log.some((l) => l.item_id === id && l.actor_name === 'Ana'), 'the change is under the cashier’s name');
-    assert.equal((await request('/api/inventory/items', pos, { name: 'Ice', unit: 'kg', quantity: 1, threshold: 0, staffCode: '4821' })).status, 403, 'adding stays the owner’s');
+    // The cashier adds an item with their own code (see inventory-add-remove.test.mjs); without one it's refused.
+    assert.equal((await request('/api/inventory/items', pos, { name: 'Ice', unit: 'kg', quantity: 1, threshold: 0 })).status, 403, 'adding needs a staff code');
+    assert.equal((await request('/api/inventory/items', pos, { name: 'Ice', unit: 'kg', quantity: 1, threshold: 0, staffCode: '4821' })).data.updated_by, 'Ana');
     assert.equal((await request(`/api/inventory/${id}`, await login('barista'), { threshold: 1, staffCode: '5932' }, 'PATCH')).status, 401, 'not the waiter');
   } finally { socket?.close(); await server.close(); }
 });

@@ -14,10 +14,10 @@ app.get('/api/inventory', (req, res) => res.json(inventoryItems()));
 const KINDS = ['ingredient', 'portion', 'supply'];
 const sectionOf = (value) => typeof value === 'string' && value.trim() ? value.trim().slice(0, 40) : null;
 
-// The owner adds an item with its current stock and the level to reorder at. The inspector (the inventory
-// login) counts and edits what's there but doesn't add items.
+// The owner, the cashier or the inspector adds an item with its current stock and the level to reorder at. The cashier
+// and the inspector always sign it with their own staff code (see staff/codes.js), so it's recorded under their name.
 app.post('/api/inventory/items', (req, res) => {
-  if (req.role !== 'admin') return res.status(403).json({ error: 'Only the owner adds stock items. Ask the owner.' });
+  if (!['admin', 'pos', 'inventory'].includes(req.role)) return res.status(403).json({ error: 'Only the owner, the cashier or the inspector adds stock items' });
   const { name, unit, quantity, threshold, kind = 'ingredient' } = req.body ?? {};
   const problem = inventoryProblem({ name, unit });
   if (problem) return res.status(400).json({ error: problem });
@@ -31,6 +31,7 @@ app.post('/api/inventory/items', (req, res) => {
   ).run(name.trim(), unit.trim(), roundQty(quantity), roundQty(threshold), now, now, req.staff?.name ?? ROLE_LABEL[req.role], kind, sectionOf(req.body?.section)).lastInsertRowid);
   const item = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(id);
   logStock(req, item, 'added', item.quantity);
+  logActivity(req, 'inventory.added', `Added ${item.name} to the inventory (${qtyText(item)}, reorder below ${qtyText(item, item.threshold)})`);
   announceStock(req, null, item);
   res.status(201).json({ ...item, low: isLow(item) });
 });
@@ -117,15 +118,21 @@ app.patch('/api/admin/inventory/:id', (req, res) => {
   res.json({ ...updated, low: isLow(updated) });
 });
 
-// Owner: stop tracking an item. Its history stays.
-app.delete('/api/admin/inventory/:id', (req, res) => {
+// Stop tracking an item: it leaves the stock list and the dishes' recipes, and its history stays. The owner does
+// it from the admin panel; the cashier and the inspector from their stock board, with their own staff code.
+function removeItem(req, res) {
   const item = db.prepare('SELECT * FROM inventory_items WHERE id = ? AND active = 1').get(Number(req.params.id));
   if (!item) return res.status(404).json({ error: 'Item not found' });
-  db.prepare('UPDATE inventory_items SET active = 0 WHERE id = ?').run(item.id);
-  logActivity(req, 'inventory.removed', `Stopped tracking ${item.name}`);
+  // Steaks stocked piece by piece are sold from their pieces: only the owner takes those off.
+  if (item.weighed && req.role !== 'admin') return res.status(400).json({ error: `${item.name} is stocked piece by piece. Ask the owner to remove it.` });
+  db.prepare('UPDATE inventory_items SET active = 0, updated_at = ?, updated_by = ? WHERE id = ?').run(new Date().toISOString(), req.staff?.name ?? ROLE_LABEL[req.role], item.id);
+  logStock(req, item, 'removed', 0, 'Removed from the inventory');
+  logActivity(req, 'inventory.removed', `Stopped tracking ${item.name} (${qtyText(item)} was recorded)`);
   storeBroadcast([...STOCK_KEEPERS, 'admin']).emit('inventory.updated', { ...item, active: 0 });
   res.json({ ok: true });
-});
+}
+app.delete('/api/admin/inventory/:id', removeItem);
+app.delete('/api/inventory/:id', (req, res) => ['pos', 'inventory'].includes(req.role) ? removeItem(req, res) : res.status(403).json({ error: 'Only the cashier or the inspector removes items here' }));
 
 // Owner: what each menu item takes out of stock.
 app.get('/api/admin/recipes', (req, res) => {

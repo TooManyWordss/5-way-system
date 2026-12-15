@@ -15,6 +15,7 @@ import { CAPS, HAS_ROLE, limitsOf, rolesOf, STAFF_ROLES } from './roles.js';
 //   waiter (barista): every order sent and every bill request
 //   inspector (inventory): every stock change
 //   cashier editing stock from the till: always, even before anyone else has a code
+//   adding or removing an inventory item (cashier or inspector): always
 export const CODED_ROLES = ['pos', 'barista', 'inventory'];
 export const ALL_ROLES = ['pos', 'barista', 'kitchen', 'inventory'];
 export const isCode = (code) => typeof code === 'string' && /^\d{4,6}$/.test(code);
@@ -69,6 +70,11 @@ const RULES = [
   { method: 'POST', path: /^\/api\/inventory\/(\d+|pieces\/\d+\/remove)\/?(pieces)?$/, role: 'inventory', action: 'change stock', cap: 'stock' },
   { method: 'POST', path: /^\/api\/inventory\/(\d+|pieces\/\d+\/remove)\/?(pieces)?$/, role: 'pos', action: 'change stock', cap: 'stock', always: true },
   { method: 'PATCH', path: /^\/api\/inventory\/\d+$/, role: 'pos', action: 'change stock', cap: 'stock', always: true },
+  // Adding or removing an item always needs the person's own code, on the till and on the inspector's screen.
+  { method: 'POST', path: /^\/api\/inventory\/items$/, role: 'pos', action: 'add an inventory item', cap: 'stock', always: true },
+  { method: 'POST', path: /^\/api\/inventory\/items$/, role: 'inventory', action: 'add an inventory item', cap: 'stock', always: true },
+  { method: 'DELETE', path: /^\/api\/inventory\/\d+$/, role: 'pos', action: 'remove an inventory item', cap: 'stock', always: true },
+  { method: 'DELETE', path: /^\/api\/inventory\/\d+$/, role: 'inventory', action: 'remove an inventory item', cap: 'stock', always: true },
 ];
 // Wrong codes are slowed down like PINs: 8 in a row from one address locks codes for 5 minutes.
 // Every check goes in the PIN history: ok, wrong, or a real code from someone in another role ("denied").
