@@ -1,4 +1,5 @@
 import { currentStore } from '../core/config.js';
+import { localDate } from '../core/dates.js';
 import { db } from '../core/db.js';
 import { getSetting, setSetting } from '../core/settings.js';
 
@@ -282,6 +283,69 @@ export function seedFries20261210() {
       ON CONFLICT (menu_item_id, inventory_item_id) DO UPDATE SET qty = excluded.qty`);
     for (const [name, grams] of FRIES_GRAMS) { const m = dish.get(name); if (m) set.run(m.id, fries.id, Math.round(grams * perGram * 1000) / 1000); }
     setSetting('inventory_fries_2026_12_10', 'done');
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+// Shrimp (Dec 18, 2026): the three shrimp portions (Shrimp Pasta, Shrimp Pasta 2, Fried Shrimp) become one stock
+// item, "Shrimp", holding their counts added together. Every dish or prep list that used one of them now uses Shrimp,
+// and both Spaghetti Shrimp Pasta and Fried Shrimp Pasta take 1 Shrimp each. The old three stop being tracked (their
+// history stays). Runs once.
+export const SHRIMP_MERGED = ['Shrimp Pasta', 'Shrimp Pasta 2', 'Fried Shrimp'];
+export const SHRIMP_DISHES = ['Spaghetti Shrimp Pasta', 'Fried Shrimp Pasta'];
+export function seedShrimp20261218() {
+  if (currentStore() !== 'ambiente' || getSetting('inventory_shrimp_2026_12_18', '') === 'done') return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const now = new Date().toISOString(), by = 'Shrimp combined';
+    const old = SHRIMP_MERGED.map((name) => db.prepare('SELECT * FROM inventory_items WHERE lower(name) = lower(?) AND active = 1').get(name)).filter(Boolean);
+    const round = (n) => Math.round(n * 1000) / 1000;
+    const total = round(old.reduce((sum, i) => sum + (i.quantity ?? 0), 0));
+    const from = old.map((i) => `${i.name} (${round(i.quantity)})`).join(', ');
+    const log = db.prepare(
+      `INSERT INTO inventory_log (item_id, at, actor, actor_name, kind, change, quantity_after, note)
+       VALUES (?, ?, 'admin', ?, ?, ?, ?, ?)`
+    );
+    let shrimp = db.prepare("SELECT * FROM inventory_items WHERE lower(name) = 'shrimp' AND active = 1").get();
+    if (shrimp) {
+      if (old.length) {
+        db.prepare('UPDATE inventory_items SET quantity = ?, updated_at = ?, updated_by = ? WHERE id = ?').run(round(shrimp.quantity + total), now, by, shrimp.id);
+        log.run(shrimp.id, now, by, 'added', total, round(shrimp.quantity + total), `Combined from ${from}`);
+      }
+    } else {
+      const threshold = Math.max(0, ...old.map((i) => i.threshold ?? 0));
+      const cost = old.find((i) => i.cost_cents != null)?.cost_cents ?? null;
+      const id = Number(db.prepare(
+        `INSERT INTO inventory_items (name, unit, quantity, threshold, created_at, updated_at, updated_by, kind, section, cost_cents)
+         VALUES ('Shrimp', 'pcs', ?, ?, ?, ?, ?, 'portion', 'Seafood', ?)`
+      ).run(total, threshold, now, now, by, cost).lastInsertRowid);
+      log.run(id, now, by, 'added', total, total, old.length ? `Combined from ${from}` : 'Added');
+      shrimp = { id };
+    }
+    // Whatever used the old items now uses Shrimp (a dish that already had Shrimp keeps its own amount).
+    for (const item of old) {
+      db.prepare('INSERT OR IGNORE INTO menu_recipes (menu_item_id, inventory_item_id, qty) SELECT menu_item_id, ?, qty FROM menu_recipes WHERE inventory_item_id = ?').run(shrimp.id, item.id);
+      db.prepare('DELETE FROM menu_recipes WHERE inventory_item_id = ?').run(item.id);
+      db.prepare('INSERT OR IGNORE INTO prep_recipes (portion_id, ingredient_id, qty) SELECT ?, ingredient_id, qty FROM prep_recipes WHERE portion_id = ? AND ingredient_id != ?').run(shrimp.id, item.id, shrimp.id);
+      db.prepare('INSERT OR IGNORE INTO prep_recipes (portion_id, ingredient_id, qty) SELECT portion_id, ?, qty FROM prep_recipes WHERE ingredient_id = ? AND portion_id != ?').run(shrimp.id, item.id, shrimp.id);
+      db.prepare('DELETE FROM prep_recipes WHERE portion_id = ? OR ingredient_id = ?').run(item.id, item.id);
+      db.prepare('UPDATE inventory_items SET active = 0, updated_at = ?, updated_by = ? WHERE id = ?').run(now, by, item.id);
+      log.run(item.id, now, by, 'removed', 0, item.quantity, `Combined into Shrimp`);
+    }
+    // Both shrimp pastas take one Shrimp each (an amount the owner already entered is kept).
+    const dish = db.prepare("SELECT id FROM menu_items WHERE name = ? AND active = 1 AND status = 'approved'");
+    for (const name of SHRIMP_DISHES) {
+      const m = dish.get(name);
+      if (m) db.prepare(`INSERT INTO menu_recipes (menu_item_id, inventory_item_id, qty) VALUES (?, ?, 1)
+        ON CONFLICT (menu_item_id, inventory_item_id) DO UPDATE SET qty = CASE WHEN qty > 0 THEN qty ELSE 1 END`).run(m.id, shrimp.id);
+    }
+    db.prepare(
+      `INSERT INTO activity_log (at, business_date, actor, actor_name, action, order_id, message) VALUES (?, ?, 'admin', ?, 'inventory.added', NULL, ?)`
+    ).run(now, localDate(), by, `Shrimp Pasta, Shrimp Pasta 2 and Fried Shrimp are now one item, Shrimp (${total} pcs), used by ${SHRIMP_DISHES.join(' and ')}`);
+    setSetting('inventory_shrimp_2026_12_18', 'done');
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');

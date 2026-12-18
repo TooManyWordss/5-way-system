@@ -780,3 +780,15 @@ body.kb-open .login{min-height:calc(100dvh - var(--kb-h));padding-top:12px;paddi
 .inv-details th,.inv-details td{padding-left:5px;padding-right:5px}
 @media (max-width:760px){.pos-shell .menu-content .menu-grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}}
 .orders-day{display:flex;align-items:center;gap:8px;color:var(--muted);font-weight:700}.orders-day input{min-height:40px;padding:6px 10px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);font:inherit}
+/* The till's Inventory tab: Stock | What each dish uses */
+.stock-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px;padding:0 20px}
+.till-recipes{padding:0 20px 20px}
+.till-recipes-dishes .recipe-list button{text-align:left;padding:0;font-weight:600}
+.till-recipes-grid{display:grid;grid-template-columns:minmax(260px,1fr) minmax(300px,1.2fr);gap:16px;align-items:start}
+.till-recipes-dishes .search{width:100%;margin-bottom:8px}
+.till-recipes-dishes .recipe-list{max-height:65vh;overflow:auto}
+.till-recipes-dishes .recipe-list li{flex-direction:column;gap:2px}
+.till-recipes-dishes .recipe-list li.on{background:var(--soft, rgba(0,0,0,.05));border-radius:6px;padding-left:6px}
+.till-recipes-edit{position:sticky;top:8px;border:1px solid var(--border);border-radius:10px;padding:12px}
+.till-recipes-edit h3{margin-top:0}
+@media (max-width:760px){.till-recipes-grid{grid-template-columns:1fr}.till-recipes-edit{position:static}}

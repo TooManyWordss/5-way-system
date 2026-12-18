@@ -27,7 +27,7 @@ test('the kitchen sheets load as stock: sales take portions, prepping takes ingr
     assert.deepEqual(s['Putanesca / Mushroom'].used_in, ['Beef and Mushroom', 'Beef Puttanesca']);
     assert.ok(s.Ahos.used_in.includes('1 Cup Garlic Rice') && s.Ahos.used_in.includes('Roasted Shrimp (prep)'));
     assert.deepEqual(s['Seafood Sotanghon'].prep_uses, ['Sotanghon']);
-    for (const unlinked of ['AS Ribeye', 'Demkota', 'Marinara / Seafood Pasta', 'Shrimp Pasta', 'Shrimp Pasta 2']) assert.deepEqual(s[unlinked].used_in, [], unlinked);
+    for (const unlinked of ['AS Ribeye', 'Demkota', 'Marinara / Seafood Pasta']) assert.deepEqual(s[unlinked].used_in, [], unlinked);
     // The Wagyu steak sells its pieces from the Japanese Wagyu stock (stocked piece by piece).
     assert.deepEqual(s['Japanese Wagyu'].used_in, ['Japanese Kobe A5 Wagyu Steak']);
     // The owner's later answers: Angus patties in the burgers (two in the Double), a drumstick in the pancit,
@@ -35,7 +35,9 @@ test('the kitchen sheets load as stock: sales take portions, prepping takes ingr
     assert.deepEqual(s['Angus Patty'].used_in, ['Classic American Angus Cheese Burger', 'Double Cheese Burger', 'Truffle Cheese Burger']);
     assert.deepEqual(s['Drum Stick'].used_in, ['Spicy Fried Chicken Kare-Kare Pancit']);
     assert.deepEqual([s['Beef Belly Steak'].kind, s['Beef Belly Steak'].section, s['Beef Belly Steak'].quantity, s['Beef Belly Steak'].used_in], ['portion', 'Beef', 100, ['Beef Belly Steak']]);
-    assert.deepEqual([s['Fried Shrimp'].section, s['Fried Shrimp'].used_in], ['Seafood', ['Fried Shrimp Pasta']]);
+    // The three shrimp portions are one item, Shrimp (their counts added), used by both shrimp pastas.
+    for (const gone of ['Shrimp Pasta', 'Shrimp Pasta 2', 'Fried Shrimp']) assert.equal(s[gone], undefined, gone);
+    assert.deepEqual([s.Shrimp.kind, s.Shrimp.section, s.Shrimp.quantity, s.Shrimp.unit, [...s.Shrimp.used_in].sort()], ['portion', 'Seafood', 300, 'pcs', ['Fried Shrimp Pasta', 'Spaghetti Shrimp Pasta']]);
 
     // A Double Cheese Burger takes two patties.
     const burger = await request('/api/orders', pos, { clientId: id(), items: [{ menuItemId: menu['Double Cheese Burger'].id, qty: 1 }], cashTenderedCents: 1_000_000 });
@@ -102,6 +104,7 @@ test('a server that loaded the sheets before gets the later links once, and keep
     const item = (name) => db.prepare('SELECT id FROM inventory_items WHERE name = ?').get(name).id;
     const dish = (name) => db.prepare('SELECT id FROM menu_items WHERE name = ?').get(name).id;
     db.prepare("UPDATE settings SET value = '2026-11-01' WHERE key = 'inventory_sheets_version'").run();
+    db.prepare("DELETE FROM settings WHERE key = 'inventory_shrimp_2026_12_18'").run();
     for (const name of ['Beef Belly Steak', 'Fried Shrimp']) { const id = item(name); db.prepare('DELETE FROM menu_recipes WHERE inventory_item_id = ?').run(id); db.prepare('DELETE FROM inventory_log WHERE item_id = ?').run(id); db.prepare('DELETE FROM inventory_items WHERE id = ?').run(id); }
     for (const [stock, menuItem] of [['Angus Patty', 'Truffle Cheese Burger'], ['Angus Patty', 'Double Cheese Burger'], ['Drum Stick', 'Spicy Fried Chicken Kare-Kare Pancit'], ['Chicken Kebab', 'Spicy Chicken Kebab']]) db.prepare('DELETE FROM menu_recipes WHERE inventory_item_id = ? AND menu_item_id = ?').run(item(stock), dish(menuItem));
     db.exec(`VACUUM INTO '${copy}'`);
@@ -114,7 +117,8 @@ test('a server that loaded the sheets before gets the later links once, and keep
     const items = (await server.request('/api/admin/inventory', owner)).data.items, s = Object.fromEntries(items.map(i => [i.name, i]));
     assert.equal(items.length, new Set(items.map(i => i.name)).size, 'no item added twice');
     assert.deepEqual(s['Beef Belly Steak'].used_in, ['Beef Belly Steak']);
-    assert.deepEqual(s['Fried Shrimp'].used_in, ['Fried Shrimp Pasta']);
+    assert.equal(s['Fried Shrimp'], undefined, 'Fried Shrimp came back, then joined Shrimp');
+    assert.ok(s.Shrimp.used_in.includes('Fried Shrimp Pasta') && s.Shrimp.used_in.includes('Spaghetti Shrimp Pasta'));
     assert.deepEqual(s['Drum Stick'].used_in, ['Spicy Fried Chicken Kare-Kare Pancit']);
     const recipes = (await server.request('/api/admin/recipes', owner)).data;
     const menuData = (await server.request('/api/menu', await server.login('pos'))).data, menu = Object.fromEntries((menuData.items ?? menuData).map(m => [m.name, m]));

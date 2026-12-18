@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '../shared/api';
 import { peso } from '../shared/format';
 import type { InventoryItem, MenuItem, PrepRow, Recipe } from '../shared/types';
 import { bySheet } from './Inventory';
+import { Dialog, StaffCode } from '../shared/ui';
 
 // An amount left blank keeps the link but takes nothing out until it's entered.
 type Row = { id: number; qty: string };
@@ -68,3 +69,41 @@ export function DishIngredients({ menuItemId, name }: { menuItemId: number; name
   </section>;
 }
 
+
+// Cashier, on the till's Inventory tab: which stock items (and how much) each menu item takes out, the same lists the
+// owner edits. Every save asks for the cashier's own staff code and is recorded under their name.
+export function TillRecipes({ notify }: { notify: (m: string) => void }) {
+  const [menu, setMenu] = useState<MenuItem[]>([]), [recipes, setRecipes] = useState<Recipe[]>([]), [stock, setStock] = useState<InventoryItem[] | null>(null);
+  const [menuId, setMenuId] = useState(0), [rows, setRows] = useState<Row[]>([]), [query, setQuery] = useState(''), [asking, setAsking] = useState(false), [code, setCode] = useState(''), [saving, setSaving] = useState(false);
+  const load = useCallback(() => Promise.all([api<{ menu: MenuItem[]; recipes: Recipe[] }>('/api/inventory/recipes'), api<InventoryItem[]>('/api/inventory')])
+    .then(([r, items]) => { setMenu(r.menu); setRecipes(r.recipes); setStock(items); return r.recipes; }).catch(e => { notify((e as Error).message); return null; }), [notify]);
+  useEffect(() => { void load(); }, [load]);
+  const pick = (id: number, list = recipes) => { setMenuId(id); setRows(list.filter(r => r.menu_item_id === id).map(r => ({ id: r.inventory_item_id, qty: r.qty ? String(r.qty) : '' }))); };
+  const item = menu.find(m => m.id === menuId), q = query.trim().toLowerCase();
+  // A search finds dishes by their name and by the stock items they use ("shrimp" lists both shrimp pastas).
+  const uses = (id: number) => recipes.filter(r => r.menu_item_id === id);
+  const shown = menu.filter(m => !q || `${m.name} ${m.category}`.toLowerCase().includes(q) || uses(m.id).some(r => r.name.toLowerCase().includes(q)));
+  function ask() { if (badAmount(rows)) return notify('Amounts must be numbers, or left blank'); setCode(''); setAsking(true); }
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); if (!item || saving) return; if (code.length < 4) return notify('Enter your staff code');
+    setSaving(true);
+    try { await api(`/api/inventory/recipes/${item.id}`, { method: 'PUT', body: { ingredients: toBody(rows), staffCode: code } }); setAsking(false); setCode(''); notify(rows.length ? `${item.name} saved` : `${item.name} takes nothing out of stock now`); const fresh = await load(); if (fresh) pick(item.id, fresh); }
+    catch (err) { notify((err as Error).message); } finally { setSaving(false); }
+  }
+  if (!stock) return <p className="hint">Opening the dishes…</p>;
+  return <main className="till-recipes">
+    <p className="hint">Choose a dish to change which stock items it uses and how much of each. Selling one takes these out of stock; voiding puts them back. Leave an amount blank to link it now and enter the amount later. Saving asks for your staff code.</p>
+    <div className="till-recipes-grid">
+      <section className="till-recipes-dishes"><input className="search" type="search" placeholder="Find a dish or a stock item" value={query} onChange={e => setQuery(e.target.value)} aria-label="Find a dish or a stock item"/>
+        <ul className="recipe-list">{shown.map(m => { const u = uses(m.id); return <li key={m.id} className={m.id === menuId ? 'on' : ''}><button className="link" onClick={() => pick(m.id)}>{m.name}</button><span className="hint">{u.length ? u.map(r => `${r.name}: ${amount(r.qty, r.unit)}`).join(' · ') : 'takes nothing from stock'}</span></li>; })}
+          {!shown.length && <li className="hint">No dishes match.</li>}</ul></section>
+      <section className="till-recipes-edit">{item ? <><h3>{item.name} <small className="hint">{item.category}</small></h3><Lines rows={rows} setRows={setRows} stock={stock} per={item.name}/>
+        <div className="sheet-actions"><button className="btn" onClick={() => pick(item.id)}>Undo changes</button><button className="btn primary" onClick={ask}>Save {item.name}</button></div></> : <p className="hint">Choose a dish on the left.</p>}</section>
+    </div>
+    {asking && item && <Dialog title={`Save what ${item.name} uses`} onClose={() => setAsking(false)}><form onSubmit={save}>
+      <p className="hint">{rows.length ? rows.map(r => { const s = stock.find(x => x.id === r.id); return `${s?.name}: ${r.qty.trim() ? `${r.qty} ${s?.unit}` : 'amount not set'}`; }).join(' · ') : 'Nothing: selling it won’t take anything out of stock.'}</p>
+      <StaffCode value={code} onChange={setCode}/>
+      <div className="sheet-actions"><button type="button" className="btn ghost" onClick={() => setAsking(false)}>Cancel</button><button className="btn primary" disabled={saving || code.length < 4}>{saving ? 'Saving…' : 'Save'}</button></div>
+    </form></Dialog>}
+  </main>;
+}

@@ -134,18 +134,23 @@ function removeItem(req, res) {
 app.delete('/api/admin/inventory/:id', removeItem);
 app.delete('/api/inventory/:id', (req, res) => ['pos', 'inventory'].includes(req.role) ? removeItem(req, res) : res.status(403).json({ error: 'Only the cashier or the inspector removes items here' }));
 
-// Owner: what each menu item takes out of stock.
-app.get('/api/admin/recipes', (req, res) => {
-  res.json(db.prepare(
-    `SELECT r.menu_item_id, r.inventory_item_id, r.qty, i.name, i.unit
-       FROM menu_recipes r JOIN inventory_items i ON i.id = r.inventory_item_id
-      WHERE i.active = 1 ORDER BY lower(i.name)`
-  ).all());
+// What each menu item takes out of stock.
+const recipeRows = () => db.prepare(
+  `SELECT r.menu_item_id, r.inventory_item_id, r.qty, i.name, i.unit
+     FROM menu_recipes r JOIN inventory_items i ON i.id = r.inventory_item_id
+    WHERE i.active = 1 ORDER BY lower(i.name)`
+).all();
+app.get('/api/admin/recipes', (req, res) => res.json(recipeRows()));
+// The cashier sees and changes the same lists from the till's Inventory tab; each save asks their staff code.
+app.get('/api/inventory/recipes', (req, res) => {
+  if (req.role !== 'pos') return res.status(403).json({ error: 'Only the cashier changes what each dish uses here' });
+  const menu = db.prepare("SELECT id, name, category, price_cents FROM menu_items WHERE active = 1 AND status = 'approved' ORDER BY category, name").all();
+  res.json({ menu, recipes: recipeRows() });
 });
 
-// Owner: replace one menu item's recipe. An empty list means selling it no longer touches stock.
+// Owner or cashier: replace one menu item's recipe. An empty list means selling it no longer touches stock.
 // An amount of 0 keeps the link but takes nothing out until the amount is entered.
-app.put('/api/admin/recipes/:menuItemId', (req, res) => {
+function saveRecipe(req, res) {
   const menuItem = db.prepare("SELECT * FROM menu_items WHERE id = ? AND active = 1 AND status = 'approved'").get(Number(req.params.menuItemId));
   if (!menuItem) return res.status(404).json({ error: 'Menu item not found' });
   const { ingredients } = req.body ?? {};
@@ -164,14 +169,17 @@ app.put('/api/admin/recipes/:menuItemId', (req, res) => {
     for (const { item, qty } of rows.values()) insert.run(menuItem.id, item.id, qty);
     const uses = [...rows.values()].map(({ item, qty }) => (qty ? qtyText(item, qty) + ' ' : '') + item.name).join(', ');
     logActivity(req, 'menu.recipe', `${menuItem.name} now uses ${uses || 'nothing from stock'}`);
+    res.locals.codeDetail = menuItem.name;
     db.exec('RELEASE feature_write');
   } catch (err) {
     db.exec('ROLLBACK TO feature_write; RELEASE feature_write');
     throw err;
   }
-  storeBroadcast('admin').emit('inventory.updated', {});
+  storeBroadcast([...STOCK_KEEPERS, 'pos', 'admin']).emit('inventory.updated', {});
   res.json({ ok: true });
-});
+}
+app.put('/api/admin/recipes/:menuItemId', saveRecipe);
+app.put('/api/inventory/recipes/:menuItemId', (req, res) => req.role === 'pos' ? saveRecipe(req, res) : res.status(403).json({ error: 'Only the cashier changes what each dish uses here' }));
 
 // Owner: what prepping one of each portion uses.
 app.get('/api/admin/prep', (req, res) => {

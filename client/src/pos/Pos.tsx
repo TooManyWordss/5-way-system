@@ -33,6 +33,7 @@ import type { PayMethod, DiningTable, Line, MenuItem, Order, TableChoice } from 
 import { Connection, Dialog, Logo, Metric, MoreMenu, Panel, PayBy, PaymentRef, StaffCode, Table, Toast } from '../shared/ui';
 import { TablesBoard } from '../tables/TablesBoard';
 import { StockBoard } from '../inventory/Inventory';
+import { TillRecipes } from '../inventory/RecipeEditor';
 import { tagName } from '../tables/tables';
 
 // A line of the order: the menu item, plus the weight for a steak sold by weight.
@@ -73,6 +74,7 @@ export function Pos({ role }: { role: 'pos' | 'barista' }) {
   const shareInfo = useRef<()=>object|null>(()=>null); const { user, ready } = useSession(role); const takeover = useRef<(data:any)=>Promise<boolean>>(async()=>false); const takeoverQueue = useRef<Promise<unknown>>(Promise.resolve()); const onLive = useRef<(event:string,data:any)=>void>(()=>{}); const { menuData, today, loadMenu, loadToday, tables, loadTables, state } = usePosData(station, waiter ? { status: () => ({ prints: false }), takeover: d => takeover.current(d), share: () => shareInfo.current() } : { takeover: d => takeover.current(d), share: () => shareInfo.current() }, (e,d) => onLive.current(e,d)); const { toast, notify } = useToast(); const [takeoutAsk, setTakeoutAsk] = useState(false), [takeoutName, setTakeoutName] = useState(''), [takeoutBusy, setTakeoutBusy] = useState(false);
   // The barista's drinks and desserts to make, beside the till (the cashier's screen only).
   const barista = useBaristaPanel(role === 'pos', ready);
+  const [stockTab, setStockTab] = useState<'stock'|'dishes'>('stock');
   const [view, setView] = useState<'menu'|'receipts'|'today'|'tables'|'stock'|'requests'|'editmenu'>('menu'), [table, setTable] = useState<TableChoice|null>(null), [tablePicker, setTablePicker] = useState(false), [floorMode,setFloorMode]=useState(true), [step, setStep] = useState<'seats'|'order'|'pay'>('seats'), [connectOpen, setConnectOpen] = useState(false), [askTable, setAskTable] = useState<TableChoice|null>(null), [lockOpen, setLockOpen] = useState(false), [printAsk, setPrintAsk] = useState<{receipt:any;slips?:Prep[];done?:string}|null>(null), [query, setQuery] = useState(''), [receiptQuery, setReceiptQuery] = useState(''), [category, setCategory] = useState('All'), [availabilityMode, setAvailabilityMode] = useState(false);
   // The order: quantity by line. A line is a menu item ("12"), or for a steak sold by weight, the item and its weight ("12@85").
   // A note for the cook on any line of the order ("Medium rare, not spicy"), by line.
@@ -339,7 +341,7 @@ export function Pos({ role }: { role: 'pos' | 'barista' }) {
       {view==='tables'&&<DiningPos role={role}/>}
       {view==='requests'&&!waiter&&<HouseRequests house={houseOrders} notify={notify} onPrint={o=>void printHouse(o)}/>}
       {view==='requests'&&!waiter&&<RequestsView requests={requests} signed={signed} notify={notify} onChanged={()=>{void loadTables();void loadToday();}}/>}
-      {view==='stock'&&!waiter&&<div className="view stock-view"><p className="hint stock-note">The inventory, the same as the Inventory screen. Each change asks for your staff code and is recorded under your name.</p><StockBoard notify={notify} codeAlways/></div>}
+      {view==='stock'&&!waiter&&<div className="view stock-view"><div className="chips stock-tabs" role="tablist"><button role="tab" aria-selected={stockTab==='stock'} className={`chip${stockTab==='stock'?' active':''}`} onClick={()=>setStockTab('stock')}>Stock</button><button role="tab" aria-selected={stockTab==='dishes'} className={`chip${stockTab==='dishes'?' active':''}`} onClick={()=>setStockTab('dishes')}>What each dish uses</button></div>{stockTab==='stock'?<><p className="hint stock-note">The inventory, the same as the Inventory screen. Each change asks for your staff code and is recorded under your name.</p><StockBoard notify={notify} codeAlways/></>:<TillRecipes notify={notify}/>}</div>}
       {seatsFirst&&view==='menu'&&!editing&&<nav className="flow-steps" aria-label="Order steps">{([[1,'Table'],[2,'Order'],[3,house?'Approval':table||waiter?'Send':'Pay']] as const).map(([n,label])=><button key={n} className={flowStep===n?'current':flowStep>n?'done':''} aria-current={flowStep===n?'step':undefined} disabled={(n===3&&!cartLines.length)||(house&&n>1&&!table)} onClick={()=>n===3&&toTable?setLockOpen(true):setStep(n===1?'seats':n===2?'order':'pay')}><span className="step-num">{flowStep>n?'✓':n}</span>{label}</button>)}</nav>}
       {showSeats&&<div className="view seats-view">
         {status&&<div className="sale-done" role="status"><span>{status}</span>{lastReceipt&&!['voided','open'].includes(lastReceipt.status)&&!lastReceipt.heading&&<button className="btn small" onClick={()=>printReceipt(lastReceipt)}>Print again</button>}</div>}
